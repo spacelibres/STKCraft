@@ -11,7 +11,14 @@ pub(super) struct Input {
     pub(super) theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 7] = [
+pub(super) const INPUTS: [Input; 8] = [
+    Input {
+        file: "Osculating.lean",
+        bytes: stkcraft_mathlib4::OSCULATING_LEAN,
+        digest: formal::OSCULATING_SHA256,
+        declared: stkcraft_mathlib4::OSCULATING_SHA256,
+        theorems: &formal::OSCULATING_THEOREMS,
+    },
     Input {
         file: "CkLayout.lean",
         bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,

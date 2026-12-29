@@ -4,12 +4,18 @@
 
 STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4), `stkcraft-formal`). mathlib4 is a formal mathematics library, not a numerical library, and has no runtime directly callable from Rust — embedding it as a "math dependency" would bring a GB-scale toolchain, minute-scale builds and an uncontrollable runtime, so it is used only as a **development-time proof layer**.
 
+## P2eo
+
+[Seven conic claims](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Osculating.lean) check squared momentum, squared eccentricity, the energy relation, all three conic classes and the nonparabolic periapsis formula over the reals. Use one origin, epoch and inertial basis, positive radius and GM, and nonzero angular momentum. See [NAIF OSCLTX](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscltx_c.html) and Vallado, fourth edition, chapter 2. Inspect `modules.formal.osculating` and run `cargo xtask lean` for the pinned source, declaration order and axioms. Floating-point correspondence, angle recovery and input accuracy remain unproved.
+
+[GeoCalc 0.2.23](https://github.com/spacelibres/STKCraft-Geocalc/blob/v0.2.23/src/geometry/orbit.rs) normalizes eccentricity within 1e−10 of unity to a parabola and treats inclinations less than 1e−10 rad from zero or π as equatorial. At e ≤ 1e−10 we suppress angles that need periapsis, following its true-anomaly branch. These are numerical conventions. The TT-compatible test GM of 398600.4415 km³/s² comes from [IERS 2010 chapter 1](https://iers-conventions.obspm.fr/content/chapter1/icc1.pdf#page=5). No default GM is assigned.
+
 ## Evidence contract
 
 The project requires mathematical justification and explicit proof obligations for every scientific algorithm. **The registry covers 48 scoped propositions and six individual Kepler outputs. Zero complete Rust algorithms have a refinement proof.** The denominator for project-wide coverage is unknown. Passing a build, finding an article, or observing agreement with an example cannot authorize a stronger claim.
 
 1. Register a stable formula ID and a real Rust entry point. Specify the published model, units, frames, time scale, coefficient normalization, assumptions, failures and use sites. Resolve references at the call site before claiming that a command uses a particular implementation.
-2. State the precise mathematical proposition in [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/Stkcraft/Scientific.lean) with its formula ID, scope and outstanding obligations. `Basic.lean` supplies shared definitions. A proof over the reals only applies under its hypotheses. Each theorem has one registry owner.
+2. State the precise mathematical proposition in [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/Stkcraft/Scientific.lean) with its formula ID, scope and outstanding obligations. `Basic.lean` supplies shared definitions. A proof over the reals only applies under its hypotheses. Each theorem has one registry owner.
 3. Establish correspondence to the executable path, including finite precision, exceptional inputs, convergence, conditioning and tolerances. Keep input provenance, observational uncertainty, independent checks and reproducible reference comparisons separate. Do not manufacture an error bound from a test category.
 4. `FormulaSpec.lean` identifies a scoped theorem. `proofStatus` covers the complete algorithm. The registry rejects `proved` until an executable proof format and verifier exist. The current gate neither generates such certificates nor disables existing exploratory calculations. A verified-only consumer must refuse unresolved paths.
 
@@ -21,20 +27,20 @@ P2en uses the GeoCalc standalone profile in [REVIEW-042](https://github.com/spac
 
 P2ei uses the same `ck_scan_miss` and `ck_scan_priority` below for two separate searches. In each, the list is ordered from highest to lowest priority. A missing name is the only miss. A value with its source or a terminal validation error is a resolved reply. For each of two files, assign each of GM and RADII one of five states. The Rust test `text_pck_checks_all_two_source_definition_combinations` checks all 625 combinations against a low-to-high overwrite oracle. This tests the mapping without proving parsing, arithmetic, units, floating-point correspondence or physical accuracy.
 
-[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/PckConstants.lean) has SHA-256 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`. P2ek pins these results separately. The proof status of the 48 registered formulas is unchanged.
+[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/PckConstants.lean) has SHA-256 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`. P2ek pins these results separately. The proof status of the 48 registered formulas is unchanged.
 
 - `pck_gm` and `pck_radii` characterize positivity of one decoded GM and three decoded axes. `pck_wrong_arity` and `pck_not_positive` exclude incorrect counts and nonpositive elements. The reader must check finiteness.
 - `pck_distance` scales absolute error by a common positive denominator. On a strictly increasing grid, `pck_nearest` derives global nearestness for an interior point from comparisons with both immediate neighbors. `pck_even_neighbor` distinguishes the parity of consecutive natural numbers. The finite-grid result below treats endpoints separately. Decimal conversion still requires independent verification.
 
 ### Finite nonnegative binary64
 
-[Binary64.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/Binary64.lean) · SHA-256 `5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882`
+[Binary64.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Binary64.lean) · SHA-256 `5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882`
 
 P2el reuses the packed-word decoder from `Scientific.lean`. It proves the gap between consecutive encodings, strict order, parity, integer scaling of distance, the adjacent criterion and existence and uniqueness on this grid. For an input n/d with natural n and positive natural d, `binary64_certificate` proves that a successful `check64` identifies the unique nearest-even finite nonnegative word. Ten synthetic checks cover both ends, subnormals and ties around exponent transitions. Overflow to infinity, conversion from decimal text and physical validity remain separate.
 
 ### Decimal bytes and binary64 words
 
-[Decimal64.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/Decimal64.lean) · SHA-256 `08e1433f1f92c9f0b9923fc3cf3a1375e0797a70a3ab208e57d09d23885b1f43`
+[Decimal64.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Decimal64.lean) · SHA-256 `08e1433f1f92c9f0b9923fc3cf3a1375e0797a70a3ab208e57d09d23885b1f43`
 
 Run `cargo xtask lean --pck <file> <sha256> [<file> <sha256> ...]` with one to eight independently reviewed local text kernels. Supply distinct lowercase SHA-256 digests. Each file is limited to 16 MiB. The batch accepts up to 512 components. The parser keeps the last assignment to each canonical BODY key and rejects incremental assignments. GM has one component in km³/s² and RADII has three in km, indexed from zero in file order.
 
@@ -42,13 +48,13 @@ The [NAIF text kernel conventions](https://naif.jpl.nasa.gov/pub/naif/toolkit_do
 
 ### CK query history
 
-[The history source](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/CkHistory.lean) has LF SHA-256 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`. Inspect `modules.formal.ckHistory` for all eight reports. The search proof takes the first terminal outcome in priority order, including errors. Under a deterministic evaluator that resets both histories before each request, reversing a batch reverses its answers. The gap proof assigns an exact midpoint to the earlier endpoint. For an unchanged subtype 1 derivative product, changing a positive seconds-per-tick factor changes a nonzero rate component.
+[The history source](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/CkHistory.lean) has LF SHA-256 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`. Inspect `modules.formal.ckHistory` for all eight reports. The search proof takes the first terminal outcome in priority order, including errors. Under a deterministic evaluator that resets both histories before each request, reversing a batch reverses its answers. The gap proof assigns an exact midpoint to the earlier endpoint. For an unchanged subtype 1 derivative product, changing a positive seconds-per-tick factor changes a nonzero rate component.
 
 The verifier requires the exact per-theorem axiom sets. The miss report uses propext and Quot.sound. Priority, reset and reversal use only propext. The remaining four also use Classical.choice and Quot.sound. These claims do not cover packet interpolation, finite arithmetic or the native reader's retained state.
 
 ### CK clock windows
 
-[The independent source](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/CkWindow.lean) has SHA-256 `58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34`. Check `modules.formal.ckWindow`. Four real results address interval membership, zero tolerance, bounds on endpoint errors and offsets within one affine clock segment. They do not justify applying a constant rate across segments. Convert the selected tick through the original clock.
+[The independent source](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/CkWindow.lean) has SHA-256 `58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34`. Check `modules.formal.ckWindow`. Four real results address interval membership, zero tolerance, bounds on endpoint errors and offsets within one affine clock segment. They do not justify applying a constant rate across segments. Convert the selected tick through the original clock.
 
 The five additional results in 0.1.8 cover affine inversion within one segment, decomposition of the signed offset, comparison in a common positive unit, a zero limit and a calibration jump. For each finite binary64 value, the Rust testable comparison uses the shared decoder and integer units of 2⁻¹⁰⁷⁴ second. Check both the converted clock and the actual hit against the original epoch. Only the order comparison after decoding is covered by `ck_et_units`. The proof does not validate the bit decoder, TDT conversion, calibration, physical pointing or complete program.
 
@@ -58,19 +64,19 @@ For 48 CK5 cases, two sets of positive normal binary64 inputs each occur 24 time
 
 ### Real quaternion identities
 
-[Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/Quaternion.lean) covers the scaled squared norm, normalized products, Gram matrix, determinant, a common scale in the angular rate expression and the signed family `(t, −t, t, −t)` for nonzero real t. The seven claims use exact real arithmetic. They give no error bound for binary64 operations, derivative samples, interpolation or the Rust implementation.
+[Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Quaternion.lean) covers the scaled squared norm, normalized products, Gram matrix, determinant, a common scale in the angular rate expression and the signed family `(t, −t, t, −t)` for nonzero real t. The seven claims use exact real arithmetic. They give no error bound for binary64 operations, derivative samples, interpolation or the Rust implementation.
 
 `cargo xtask mathlib` checks the independent source SHA-256 against `modules.formal.quaternionScale`. Run `cargo xtask lean` to check the source before and after execution, theorem order and axioms. A CK layout report cannot replace this report. Neither changes the 48 formula claims.
 
 ### Integer DAF and CK layouts
 
-The [separate MathLib4 input](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/GeoCalc/CkLayout.lean) assumes integer controls. Seven statements cover record addressing, directory groups, fixed-width sample bounds, total extent, CK2 count recovery and the CK6 mini-segment directory and selected range.
+The [separate MathLib4 input](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/CkLayout.lean) assumes integer controls. Seven statements cover record addressing, directory groups, fixed-width sample bounds, total extent, CK2 count recovery and the CK6 mini-segment directory and selected range.
 
 `cargo xtask mathlib` checks the source SHA-256. Run `cargo xtask lean` to recompile it and audit every axiom report in the order given by `modules.formal.ckLayout.theorems`. Even when another formula bundle is supplied, only the CK source from the reviewed Git revision is compiled. The formula bundle still contains 48 claims. Floating-point decoding, Rust execution and pointing accuracy remain outside the proof.
 
 ### Toolchain and inputs
 
-Lean 4.7.0 (commit prefix `6fce8f7d5cd1`) uses the mathlib4 revision `a45ae63747140c1b2cbad9d46f518015c047047a` in [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/lake-manifest.json). Lean and mathlib4 are Apache-2.0 development inputs. No proof executable or Lean library ships inside the product. See the [build instructions](../../formal/README.md).
+Lean 4.7.0 (commit prefix `6fce8f7d5cd1`) uses the mathlib4 revision `a45ae63747140c1b2cbad9d46f518015c047047a` in [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/lake-manifest.json). Lean and mathlib4 are Apache-2.0 development inputs. No proof executable or Lean library ships inside the product. See the [build instructions](../../formal/README.md).
 
 - `cargo xtask lean` checks the compiler and each pinned Git checkout, rebuilds the local modules with warnings as errors, then imports the package root and checks each declaration with `#print axioms`. It accepts only `propext`, `Classical.choice` and `Quot.sound`. The prepared dependency cache and compiler are trusted inputs. This check does not rebuild the upstream library from scratch.
 - `cargo xtask lean --write-evidence` repeats the verification before replacing `crates/mathlib/proof-evidence.json`. Review its diff. The SHA-256 binding covers LF-normalized proof sources, toolchain and Lake inputs, the formula builder, evidence definitions and test criteria, each domain source file, serialized specification without its generated Lean reference and the audited axiom list. It does not cover transitive runtime callers or certify the correspondence of the statement to Rust.
@@ -195,7 +201,7 @@ The Rust solver retains a signed principal angle, uses Newton steps strictly ins
 
 ## Proof for one output
 
-[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/Stkcraft/Kepler.lean) checks the two-body equation at the epoch of [Vallado et al., AIAA 2006-6753 Rev 3, p. 32, case 00005](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32). After parsing the published elements, Rust supplies the following IEEE 754 binary64 values for eccentricity, mean anomaly and the computed eccentric anomaly. Both angles use radians.
+[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/Stkcraft/Kepler.lean) checks the two-body equation at the epoch of [Vallado et al., AIAA 2006-6753 Rev 3, p. 32, case 00005](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32). After parsing the published elements, Rust supplies the following IEEE 754 binary64 values for eccentricity, mean anomaly and the computed eccentric anomaly. Both angles use radians.
 
 | Quantity | Hexadecimal bits | Exact rational |
 |---|---|---|
@@ -209,7 +215,7 @@ Lean applies `Real.sin_bound` to sin(x / 3¹¹) and checks eleven triple-angle s
 
 ## Signed output checks
 
-[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1ae3e838972093c4994a6acdf65568e2e4d04c0e/formal/Stkcraft/KeplerInterval.lean) checks the five additional binary64 triples for case 00005 at −40, −15, +15, +40 and +59 minutes relative to its epoch. These are derived TwoBody inputs, not published SGP4 outputs. Each exact triple has an absolute eccentric anomaly bound of 10⁻¹⁵ rad. The engine replay test checks the actual signed solver trace against each record. TLE epoch DDD.dddddddd retains the original digits. Each fractional tick is 864,000 ns. An edited epoch field takes precedence over stale source text.
+[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/Stkcraft/KeplerInterval.lean) checks the five additional binary64 triples for case 00005 at −40, −15, +15, +40 and +59 minutes relative to its epoch. These are derived TwoBody inputs, not published SGP4 outputs. Each exact triple has an absolute eccentric anomaly bound of 10⁻¹⁵ rad. The engine replay test checks the actual signed solver trace against each record. TLE epoch DDD.dddddddd retains the original digits. Each fractional tick is 864,000 ns. An edited epoch field takes precedence over stale source text.
 
 The Rust development tool selects a common denominator of 2ᵖ × 3ⁿ to represent the binary64 magnitudes exactly. It rounds the lower sine endpoint down and the upper endpoint up. Lean checks the initial small-angle enclosure, every triple-angle transition, the final residual inequalities and reflection for negative angles. Kepler certificates are still generated offline. The verifier and the runtime covariance check share num-bigint and its dependency num-integer under MIT OR Apache-2.0. Rust decoding, the compiler, upstream caches, original data and the model remain separate trust boundaries.
 

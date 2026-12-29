@@ -1059,7 +1059,9 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
     assert_eq!(r.len(), requests.len());
     assert_eq!(r[1]["result"]["protocolVersion"], "2025-06-18");
     let tools = r[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 21);
+    let elements = tools.iter().find(|t| t["name"] == "object.elements").unwrap();
+    assert_eq!(elements["inputSchema"]["properties"]["timesMinutes"]["maxItems"], 64);
     assert!(tools.iter().any(|tool| tool["name"] == "kernel.constants" && tool["annotations"]["readOnlyHint"] == true));
     assert!(tools.iter().any(|tool| tool["name"] == "kernel.orientation"));
     let subpoint = tools.iter().find(|t| t["name"] == "object.subpoint").unwrap();
@@ -2760,9 +2762,10 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let responses = mcp_responses(&output);
     assert_eq!(responses.len(), 3, "{responses:?}");
     let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     let engine = stkcraft_engine::Engine::new();
     for (name, read) in [
+        ("object.elements", true),
         ("kernel.constants", true),
         ("propagate.track", true),
         ("sensor.pointing", true),

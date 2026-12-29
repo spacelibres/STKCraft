@@ -6,6 +6,95 @@ fn call(id: u8, name: &str, arguments: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})
 }
 
+#[test]
+fn osculating_local_mcp_uses_the_project_gm_and_refuses_changed_inputs() {
+    let pck = temp_path("private-pck-osculating.tpc");
+    let project = temp_path("osc-restore.stkcraft");
+    // IERS Conventions 2010, chapter 1, TT-compatible GM in km³/s².
+    let bytes = b"KPL/PCK\n\\begindata\nBODY399_GM=398600.4415\n";
+    std::fs::write(&pck, bytes).unwrap();
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    engine.execute("kernel.bind_gm", &json!({"body":399,"path":pck,"sha256":digest,"dynamicalConvention":"geocentricTtScaled"})).unwrap();
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let saved = std::fs::read(&project).unwrap();
+    let args = ["--read-only", "--project", project.to_str().unwrap()];
+    let input = json!({"name":"ISS (ZARYA)","frame":"j2000","timesMinutes":[0.,2.,7.]});
+    let expected = engine.execute("object.elements", &input).unwrap();
+    let request = call(1, "object.elements", input);
+    let rows = query(&args, &[request.clone(), call(2, "object.elements", json!({"name":"ISS (ZARYA)","frame":"ecef"}))]);
+    let answer = &rows[1]["result"]["structuredContent"];
+    assert_eq!(answer["gmSource"]["sha256"], digest);
+    assert_eq!(answer["samples"].as_array().unwrap().len(), 3);
+    for (actual, reference) in answer["samples"].as_array().unwrap().iter().zip(expected["samples"].as_array().unwrap()) {
+        assert_eq!(actual["epochTai"], reference["epochTai"]);
+        assert_eq!(actual["stateContext"]["sources"], reference["stateContext"]["sources"]);
+        for key in ["semiMajorAxisKm", "eccentricity", "inclinationRad", "raanRad", "trueAnomalyRad", "periodSeconds"] {
+            assert_eq!(actual[key], reference[key], "{key}");
+        }
+    }
+    assert_eq!(&tool_text(&rows[1]), answer);
+    assert!(rows[2].get("error").is_some());
+    std::fs::write(&pck, b"KPL/PCK\n\\begindata\nBODY399_GM=2\n").unwrap();
+    let failed = query(&args, &[request]);
+    assert!(failed[1].get("error").is_some() && failed[1].get("result").is_none());
+    assert_eq!(std::fs::read(&project).unwrap(), saved);
+    std::fs::remove_file(pck).unwrap();
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_ISS_OEM_XML"]
+fn osculating_iss_oem_series_reconstructs_each_state_at_its_own_epoch() {
+    use stkcraft_scenario::{DynamicalConvention, ElementFrame, OrbitElements, orbital_elements_state};
+    let (mut engine, _) = iss_saved_view();
+    // IERS Conventions 2010 ch. 1, TT-compatible 3.986004415e14 m³/s².
+    // Select the model for this diagnostic only. The OEM supplies the states.
+    let bytes = b"KPL/PCK\n\\begindata\nBODY399_GM=398600.4415\n";
+    let pck = temp_path("private-pck-iss-osc.tpc");
+    std::fs::write(&pck, bytes).unwrap();
+    engine
+        .execute(
+            "kernel.bind_gm",
+            &json!({"body":399,"path":pck,"sha256":format!("{:x}",Sha256::digest(bytes)),
+        "dynamicalConvention":"geocentricTtScaled"}),
+        )
+        .unwrap();
+    let times: Vec<_> = (0..64).map(|i| f64::from(i) * 22.5).collect();
+    let output = engine.execute("object.elements", &json!({"name":"Cubic","timesMinutes":times})).unwrap();
+    let rows = output["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 64);
+    let mut worst = [0.0_f64; 2];
+    for (row, &time) in rows.iter().zip(&times) {
+        let epoch = engine.require_scenario().unwrap().time_at(time).unwrap();
+        assert_eq!(row["epochTai"], json!(epoch));
+        assert_eq!(row["stateContext"]["sources"][0]["kind"], "oem");
+        let val = |k: &str| row[k].as_f64().unwrap();
+        let elements = OrbitElements {
+            dynamical_convention: DynamicalConvention::GeocentricTtScaled,
+            epoch_tai: epoch,
+            frame: ElementFrame::Icrf,
+            semi_major_axis_km: val("semiMajorAxisKm"),
+            eccentricity: val("eccentricity"),
+            inclination_deg: val("inclinationRad").to_degrees(),
+            raan_deg: val("raanRad").to_degrees(),
+            arg_perigee_deg: val("argumentOfPeriapsisRad").to_degrees(),
+            true_anomaly_deg: val("trueAnomalyRad").to_degrees(),
+        };
+        let (p, v) = orbital_elements_state(&elements, 398600.4415, 0.).unwrap();
+        for (i, (key, vec)) in [("positionKm", p), ("velocityKmS", v)].into_iter().enumerate() {
+            for (j, x) in [vec.x, vec.y, vec.z].into_iter().enumerate() {
+                worst[i] = worst[i].max((x - row[key][j].as_f64().unwrap()).abs());
+            }
+        }
+    }
+    std::fs::remove_file(pck).unwrap();
+    println!("OSC_ISS samples={} worst_component_km_km_s={worst:?}", rows.len());
+    // Numerical replay limits, not a measurement of ephemeris accuracy.
+    assert!(worst[0] < 1e-6 && worst[1] < 1e-9);
+}
+
 fn query(args: &[&str], requests: &[Value]) -> Vec<Value> {
     let mut input = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string();
     input.push('\n');

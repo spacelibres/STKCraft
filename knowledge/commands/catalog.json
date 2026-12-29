@@ -1665,6 +1665,52 @@
     }
   },
   {
+    "id": "object.elements",
+    "label": "Classical Osculating Elements",
+    "namespace": "object",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Satellite osculating elements from the mission state and verified Earth GM.",
+      "properties": {
+        "frame": {
+          "description": "Inertial axes icrf (default), j2000 or gcrf.",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "Single signed TAI minute offset. Defaults to the current cursor.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Earth satellite name.",
+          "type": "string"
+        },
+        "timesMinutes": {
+          "description": "Strictly increasing TAI minute offsets from the scenario epoch. Excludes minutes.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "object.subpoint",
     "label": "Object Subpoint",
     "namespace": "object",

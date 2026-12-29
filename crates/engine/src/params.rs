@@ -978,6 +978,27 @@ pub struct ObjectAtTime {
     minutes: Option<IgnoredAny>,
 }
 
+/// Satellite osculating elements from the mission state and verified Earth GM.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClassicalElements {
+    /// Earth satellite name.
+    #[schemars(with = "String")]
+    name: Option<IgnoredAny>,
+    /// Inertial axes icrf (default), j2000 or gcrf.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    frame: Option<IgnoredAny>,
+    /// Single signed TAI minute offset. Defaults to the current cursor.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    minutes: Option<IgnoredAny>,
+    /// Strictly increasing TAI minute offsets from the scenario epoch. Excludes minutes.
+    #[serde(default)]
+    #[schemars(with = "Vec<f64>", length(min = 1, max = 64))]
+    times_minutes: Option<IgnoredAny>,
+}
+
 /// Position or Earth-fixed WGS84 motion. Inspect epochTai, longitudeDefined and stateContext.geodetic. A basic polar longitude is stored or conventional.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

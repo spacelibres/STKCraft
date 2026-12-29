@@ -7,6 +7,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Connect and verify inputs
 
+- For classical osculating elements, use the local read-only `object.elements` tool after checking `modules.geometry.osculating` and `modules.formal.osculating`. The host must bind a verified geocentricTtScaled Earth GM. Use an Earth satellite name, inertial axes icrf, gcrf or j2000, and either minutes or 1 to 64 increasing timesMinutes. Compare each sample's epochTai, stateContext, positionKm and velocityKmS with the same mission state. Keep GM identity separate from the propagation model. Do not infer missing angles, fit mean TLEs, assume a period on open conics or claim a numerical proof. Unavailable in project sessions.
+
 - For a selected project revision, use `stkcraft_mcp::serve_project` on the host. Check `tools/list` before calling. The catalog describes local capabilities too. Project sessions exclude `kernel.constants`, `kernel.orientation` and `object.subpoint` for both inline calls and tasks.
 
 - For text planetary constants, inspect `modules.geometry.textPck`. The local process owner supplies each `--text-pck` and its independently trusted `--text-pck-sha256` in increasing priority order. Never accept a tool path. This is outside the authorized project query list. Check `decimalConversion` for replay. Confirm the GeoCalc standalone profile and TextPck::constant_records from REVIEW-042. The native pool can differ in low bits. A local probe returns ordered token hashes, never a proof. Do not send file paths or numeric spellings.

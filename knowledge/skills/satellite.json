@@ -188,6 +188,15 @@
       ]
     },
     {
+      "id": "object.elements",
+      "label": "Classical Osculating Elements",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
       "id": "object.subpoint",
       "label": "Object Subpoint",
       "readOnly": true,
@@ -335,5 +344,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "48b384c03291"
+  "contentHash": "e53b84b59b73"
 }

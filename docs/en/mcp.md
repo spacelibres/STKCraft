@@ -1,10 +1,22 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft MCP server
 
 ## Project sessions · 0.1.132
 
 Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
+
+## object.elements
+
+See the [STK Classical Elements data provider](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm). Bind `BODY399_GM` with a known source, digest and scale using `kernel.bind_gm` in the native host before saving. Use `stkcraft-cli mcp --read-only --project <file>` with a trusted local project. Restricted project sessions exclude this command. The tool accepts neither a path nor a GM override.
+
+```json
+{"name":"ISS (ZARYA)","frame":"icrf","timesMinutes":[0,2,7]}
+```
+
+- Use `minutes` for one time, defaulting to the cursor, or `timesMinutes` for 1 to 64 TAI minute offsets from the scenario epoch. Times must increase strictly after nanosecond conversion. The default is ICRF. GCRF and J2000 are also supported. One failed sample rejects the whole request.
+- Check `epochTai`, `positionKm`, `velocityKmS` and `stateContext` on every row of `samples`. Inspect the digest, bits, units and `geocentricTtScaled` declaration in `gmSource`. The GM applies to the inverse conversion. Refer to each state for the propagation or interpolation source. Never use these values as mean TLE elements.
+- Distances use km, velocities km/s, angles rad and periods s. Equatorial orbits have no reported RAAN. Argument of periapsis is absent for equatorial and near-circular states. Near-circular states also omit true and mean anomaly. The Cartesian state remains available. Periapsis radius is measured from Earth's center. Open conics have no period. Hyperbolas report dimensionless `hyperbolicMeanAnomaly` and parabolas report `barkerParameter`. See [scope](formal-methods.md#p2eo).
 
 ## Verified scope · 0.1.116
 

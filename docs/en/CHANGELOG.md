@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.138] - 2026-12-30
+
+### Changes
+
+- P2eo · 2026-12-30 · G2 / F2 / H4 · Use GeoCalc to recover classical osculating elements from satellite states. Single epochs and series share the same state, GM and provenance. MathLib4 0.1.14 supplies seven real conic claims.
+
+### Migration
+
+- P2eo · Read-only object.elements accepts a single time or ordered TAI minutes. A verified TT-scaled Earth GM is required. Project storage and restricted session permissions stay unchanged.
+
+### Validation
+
+- P2eo · Reproduced the missing command. Check analytical states, element recovery, time ordering, singular angles, source changes and read-only MCP.
+
+### Limitations
+
+- P2eo · Earth satellites on ICRF, GCRF and J2000 axes only. Osculating values cannot serve as mean TLE elements. Real identities leave floating-point behavior, propagation accuracy and STK parity unverified.
+
 ## [0.1.137] - 2026-12-30
 
 ### Changes

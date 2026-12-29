@@ -43,6 +43,11 @@ fn offline_provider_review_is_all_or_nothing() -> Result<()> {
     stale["formal"]["ckHistorySha256"] = formal::CK_WINDOW_SHA256.into();
     assert!(verify(&dir, &stale).is_err());
     let mut stale = pins.clone();
+    stale["formal"]["osculatingSha256"] = formal::BINARY64_SHA256.into();
+    assert!(verify(&dir, &stale).is_err());
+    stale["formal"].as_object_mut().context("formal pins")?.remove("osculatingSha256");
+    assert!(verify(&dir, &stale).is_err());
+    let mut stale = pins.clone();
     stale["formal"]["decimal64Sha256"] = formal::BINARY64_SHA256.into();
     assert!(verify(&dir, &stale).is_err());
     stale["formal"].as_object_mut().context("formal pins")?.remove("decimal64Sha256");

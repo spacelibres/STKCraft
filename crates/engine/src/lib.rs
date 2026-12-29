@@ -1291,6 +1291,14 @@ impl Engine {
                     params: Some(params::spec::<params::SiteSet>()),
                 },
                 CommandSpec {
+                    id: "object.elements",
+                    label: "Classical Osculating Elements",
+                    menu: "Satellite",
+                    effect: Effect::ReadOnly,
+                    run: cmd_object_elements,
+                    params: Some(params::spec::<params::ClassicalElements>()),
+                },
+                CommandSpec {
                     id: "object.subpoint",
                     label: "Object Subpoint",
                     menu: "Object",
