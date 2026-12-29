@@ -123,7 +123,7 @@ impl Type1Clock {
             if image.get(..8) != Some(b"DAF/CK  ") || !matches!(image.get(88..96), Some(b"LTL-IEEE" | b"BIG-IEEE")) {
                 return Err(SpiceError::Unsupported("expected explicit IEEE CK"));
             }
-            // GeoCalc 0.2.18 shares a search cache across clones. A previous
+            // GeoCalc's native query mode shares a search cache across clones. A previous
             // rates-only search can otherwise mask a higher-priority segment
             // without rates. Retain two readers only for mixed instruments.
             let kernel = CkKernel::from_bytes(image.clone()).map_err(|_| SpiceError::Malformed("invalid CK directory"))?.with_checked_quaternions();

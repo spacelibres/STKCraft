@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-12-29 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # Formal methods: Lean 4 + mathlib4 (Formal Methods)
 
@@ -16,6 +16,8 @@ The project requires mathematical justification and explicit proof obligations f
 ## Reproduction and trust boundary
 
 ### Text PCK selection
+
+P2en uses the GeoCalc standalone profile in [REVIEW-042](https://github.com/spacelibres/STKCraft-Geocalc/blob/v0.2.23/docs/science/REVIEW-042.md). The runtime and local checker borrow the same final assignments. A batch requires canonical signed body IDs, numeric winners and the exact arity. The checker rejects negative words including signed zero. A nonnegative zero can be audited and still invalidate the entire physical field. The check covers supplied token and word pairs. File attribution, Rust parsing and physical validity remain separate obligations.
 
 P2ei uses the same `ck_scan_miss` and `ck_scan_priority` below for two separate searches. In each, the list is ordered from highest to lowest priority. A missing name is the only miss. A value with its source or a terminal validation error is a resolved reply. For each of two files, assign each of GM and RADII one of five states. The Rust test `text_pck_checks_all_two_source_definition_combinations` checks all 625 combinations against a low-to-high overwrite oracle. This tests the mapping without proving parsing, arithmetic, units, floating-point correspondence or physical accuracy.
 

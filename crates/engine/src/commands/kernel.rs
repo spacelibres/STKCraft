@@ -241,7 +241,32 @@ pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Resul
     let result: Result<Value, EngineError> = (|| {
         let body = kernel_integer(params, &["body"])?;
         let pin = checked_kernel_set(engine, params)?;
-        let constants = engine.body_constants(body)?;
+        let peers = match params.get("compareWith") {
+            None => &[][..],
+            Some(ids) => ids
+                .as_array()
+                .filter(|ids| (1..=31).contains(&ids.len()))
+                .ok_or_else(|| invalid_params("compareWith requires 1 to 31 other NAIF body IDs"))?
+                .as_slice(),
+        };
+        if !peers.is_empty() && pin.is_none() {
+            return Err(invalid_params("comparison requires expectedKernelSetSha256 from kernel.list"));
+        }
+        let strict = match params.get("requireComplete") {
+            Some(_) if peers.is_empty() => return Err(invalid_params("requireComplete needs compareWith")),
+            Some(value) => value.as_bool().ok_or_else(|| invalid_params("requireComplete must be boolean"))?,
+            None => false,
+        };
+        // Bound work before any lookup. A repeated ID would count one body twice.
+        let mut ids = vec![body];
+        for raw in peers {
+            let id =
+                raw.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| invalid_params("compareWith requires signed 32-bit integer IDs"))?;
+            if ids.contains(&id) {
+                return Err(invalid_params("comparison IDs must be distinct"));
+            }
+            ids.push(id);
+        }
         let source = |item: KernelConstantSource| {
             let mut out = json!({"sha256":item.sha256});
             if pin.is_none() {
@@ -249,9 +274,76 @@ pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Resul
             }
             out
         };
-        let mut reply = json!({"body":body,
-            "radii":constants.radii.map(|v|json!({"value":v.radii_km,"unit":"km","source":source(v.source)})),
-            "gm":constants.gm.map(|v|json!({"value":v.gm_km3_s2,"unit":"km**3/s**2","source":source(v.source)}))});
+        let read = |id: i32| -> Result<Value, EngineError> {
+            let constants = engine.body_constants(id)?;
+            // Read the winning file by its verified content identity. Do not
+            // reselect by body or inspect unrelated variables in a lower pool.
+            let mut components = Vec::new();
+            if !peers.is_empty() {
+                let mut append = |source: &KernelConstantSource, field: &str, words: &[f64]| -> Result<(), EngineError> {
+                    let pck = engine
+                        .kernels
+                        .iter()
+                        .find_map(|k| match &k.data {
+                            KernelData::TextPck { parsed } if k.text_sha256.as_ref() == Some(&source.sha256) => parsed.standalone_source(),
+                            _ => None,
+                        })
+                        .ok_or(EngineError::StaleAnalysis)?;
+                    let record = match field {
+                        "GM" => pck.gm_record(id),
+                        "RADII" => pck.radii_record(id),
+                        _ => return Err(EngineError::StaleAnalysis),
+                    }
+                    .map_err(|_| EngineError::StaleAnalysis)?
+                    .ok_or(EngineError::StaleAnalysis)?;
+                    if record.values.len() != words.len() || record.tokens.len() != words.len() {
+                        return Err(EngineError::StaleAnalysis);
+                    }
+                    for (component, ((value, token), word)) in record.values.iter().zip(record.tokens).zip(words).enumerate() {
+                        if word.to_bits() != value.to_bits() {
+                            return Err(EngineError::StaleAnalysis);
+                        }
+                        let axis = if field == "RADII" { ["x", "y", "z"].get(component).copied() } else { None };
+                        components.push(json!({"field":record.field,"component":component,"axis":axis,"unit":record.unit,
+                            "fileSha256":source.sha256,"binary64":format!("{:016x}",word.to_bits()),
+                            "tokenSha256":format!("{:x}",Sha256::digest(token.as_bytes()))}));
+                    }
+                    Ok(())
+                };
+                if let Some(gm) = &constants.gm {
+                    append(&gm.source, "GM", std::slice::from_ref(&gm.gm_km3_s2))?;
+                }
+                if let Some(axes) = &constants.radii {
+                    append(&axes.source, "RADII", &axes.radii_km)?;
+                }
+            }
+            let mut row = json!({"body":id,
+                "radii":constants.radii.map(|v|json!({"value":v.radii_km,"unit":"km","source":source(v.source)})),
+                "gm":constants.gm.map(|v|json!({"value":v.gm_km3_s2,"unit":"km**3/s**2","source":source(v.source)}))});
+            if !peers.is_empty() {
+                row["components"] = Value::Array(components);
+            }
+            Ok(row)
+        };
+        let mut reply = read(body)?;
+        if !peers.is_empty() {
+            let mut rows = Vec::with_capacity(ids.len());
+            let mut complete = true;
+            for id in ids {
+                let mut row = if id == body { reply.clone() } else { read(id)? };
+                let missing: Vec<_> = ["gm", "radii"].into_iter().filter(|key| row.get(*key).is_none_or(Value::is_null)).collect();
+                if !missing.is_empty() {
+                    if strict {
+                        return Err(invalid_params(format!("BODY{id} is missing {}", missing.join(", "))));
+                    }
+                    complete = false;
+                }
+                row["missing"] = json!(missing);
+                rows.push(row);
+            }
+            reply.as_object_mut().ok_or(EngineError::StaleAnalysis)?.remove("components");
+            reply["comparison"] = json!({"rows":rows,"allFieldsPresent":complete,"leanChecked":false});
+        }
         if let Some(pin) = pin {
             reply["loadedKernelSetSha256"] = Value::String(pin);
         }
@@ -259,9 +351,9 @@ pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Resul
     })();
     stkcraft_trace::function_result("engine::cmd_kernel_constants", || {
         json!({
-            "input":{"body":params.get("body").and_then(Value::as_i64),"check_set":params.get("expectedKernelSetSha256").is_some()},
+            "input":{"body":params.get("body").and_then(Value::as_i64),"compare_count":params.get("compareWith").and_then(Value::as_array).map(Vec::len),"require_complete":params.get("requireComplete").and_then(Value::as_bool),"check_set":params.get("expectedKernelSetSha256").is_some()},
             "output":result.as_ref().ok().map(|v|json!({"kernel_set_sha256":v.get("loadedKernelSetSha256"),
-                 "gm_km3_s2":v["gm"].get("value"),"radii_km":v["radii"].get("value")})),
+                 "complete":v.get("comparison").and_then(|c|c.get("allFieldsPresent")),"gm_km3_s2":v["gm"].get("value"),"radii_km":v["radii"].get("value")})),
             "error":result.as_ref().err().map(error_class)
         })
     });

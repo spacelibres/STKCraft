@@ -1489,6 +1489,14 @@ pub struct KernelConstants {
     /// NAIF id of the body.
     #[schemars(with = "i32")]
     body: Option<IgnoredAny>,
+    /// Compare 1 to 31 additional unique body IDs in order. Requires expectedKernelSetSha256.
+    #[serde(default)]
+    #[schemars(with = "Vec<i32>", length(min = 1, max = 31))]
+    compare_with: Option<IgnoredAny>,
+    /// With compareWith, fail the entire request if any GM or set of radii is absent.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    require_complete: Option<IgnoredAny>,
 }
 
 /// Bind a body's GM from a verified kernel file.

@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-12-29 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # 形式化方法：Lean 4 + mathlib4（Formal Methods）
 
@@ -16,6 +16,8 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 ## 复算与可信边界
 
 ### 文本 PCK 选取
+
+P2en 使用 GeoCalc [REVIEW-042](https://github.com/spacelibres/STKCraft-Geocalc/blob/v0.2.23/docs/science/REVIEW-042.md) 的独立文件模式。运行期和本地核验共用最终生效的赋值。批次要求天体编号采用规范有符号整数写法，最终赋值为数值且分量数正确。核验器拒绝负数和负零。正零的编码可以核验，物理查询仍拒绝整个字段。结论限于提供的数字和位模式对，文件归属、Rust 解析与物理有效性分别核对。
 
 P2ei 对 GM 和 RADII 两次查询复用下文的 `ck_scan_miss` 与 `ck_scan_priority`。列表按优先级从高到低排列。只有缺少变量名才算未命中。带来源的值和终止查询的校验错误都算已决结果。两份文件中的两种字段各设五种状态。Rust 测试 `text_pck_checks_all_two_source_definition_combinations` 用由低到高的覆盖规则独立核对全部 625 种组合。两条命题不证明文本解析、算术、单位、浮点实现或物理精度。
 

@@ -47,6 +47,8 @@ fn text_pck_resolves_per_variable_and_rechecks_the_ordered_set() {
             call(5, "kernel.constants", json!({"body":301,"expectedKernelSetSha256":"invalid"})),
             call(6, "kernel.constants", json!({"body":301,"path":"not-an-input"})),
             call(7, "kernel.load", json!({"expectedKind":"text-pck"})),
+            call(8, "kernel.constants", json!({"body":301,"compareWith":[399],"expectedKernelSetSha256":pin})),
+            call(9, "kernel.constants", json!({"body":301,"compareWith":[399],"expectedKernelSetSha256":pin,"requireComplete":true})),
         ],
     );
     let result = |i: usize| &rows[i]["result"]["structuredContent"];
@@ -60,6 +62,17 @@ fn text_pck_resolves_per_variable_and_rechecks_the_ordered_set() {
     for i in [5, 6, 7] {
         assert!(rows[i].get("error").is_some() || rows[i]["result"]["isError"] == true);
     }
+    assert_eq!(result(8)["comparison"]["rows"][0]["gm"], result(2)["gm"]);
+    let components = &result(8)["comparison"]["rows"][0]["components"];
+    assert_eq!(components[0]["fileSha256"], hb);
+    assert_eq!(components[0]["tokenSha256"], format!("{:x}", Sha256::digest(b"7D0")));
+    assert_eq!(components[1]["fileSha256"], ha);
+    assert_eq!(components[1]["tokenSha256"], format!("{:x}", Sha256::digest(b"4")));
+    assert!(!result(8).to_string().contains("7D0"));
+    assert_eq!(result(8)["comparison"]["rows"][1]["missing"], json!(["gm", "radii"]));
+    assert_eq!(result(8)["comparison"]["allFieldsPresent"], false);
+    assert_eq!(&tool_text(&rows[8]), result(8));
+    assert!(rows[9].get("error").is_some());
     let reverse = ["--read-only", "--text-pck", y, "--text-pck-sha256", &hb, "--text-pck", x, "--text-pck-sha256", &ha];
     let rows = query(&reverse, &[list, pinned, call(3, "kernel.constants", json!({"body":301}))]);
     assert_ne!(rows[1]["result"]["structuredContent"]["loadedKernelSetSha256"], pin);
@@ -106,6 +119,7 @@ fn text_pck_reads_verified_gm_and_axes_in_one_mcp_session() {
             call(4, "kernel.constants", json!({"body":5})),
             call(5, "kernel.constants", json!({"body":10})),
             call(6, "kernel.constants", json!({"body":905})),
+            call(7, "kernel.list", json!({"summary":true})),
         ],
     );
     let earth = &rows[1]["result"]["structuredContent"];
@@ -114,6 +128,30 @@ fn text_pck_reads_verified_gm_and_axes_in_one_mcp_session() {
     let mars = &rows[2]["result"]["structuredContent"];
     assert_eq!(mars["radii"]["source"]["sha256"], shape_hash);
     assert_eq!(mars["radii"]["value"], json!([3396.19, 3396.19, 3376.2]));
+    let pin = &rows[7]["result"]["structuredContent"]["loadedKernelSetSha256"];
+    let batch = query(
+        &args,
+        &[
+            call(1, "kernel.constants", json!({"body":399,"compareWith":[499,301],"requireComplete":true,"expectedKernelSetSha256":pin})),
+            call(2, "kernel.constants", json!({"body":399,"compareWith":[905],"expectedKernelSetSha256":pin})),
+        ],
+    );
+    let summary = &batch[1]["result"]["structuredContent"]["comparison"];
+    assert_eq!(summary["allFieldsPresent"], true);
+    assert_eq!(summary["rows"][0]["gm"], earth["gm"]);
+    assert_eq!(summary["rows"][1]["radii"], mars["radii"]);
+    assert_eq!(summary["rows"][2]["body"], 301);
+    for row in summary["rows"].as_array().unwrap() {
+        let fields = row["components"].as_array().unwrap();
+        assert_eq!(fields.len(), 4);
+        for (idx, field) in fields.iter().enumerate() {
+            let value = if idx == 0 { &row["gm"]["value"] } else { &row["radii"]["value"][idx - 1] };
+            assert_eq!(field["binary64"], format!("{:016x}", value.as_f64().unwrap().to_bits()));
+            assert_eq!(field["fileSha256"], if idx == 0 { gm_hash } else { shape_hash });
+        }
+    }
+    assert_eq!(batch[2]["error"]["data"]["class"], "invalid_params");
+    assert!(batch[2].get("result").is_none());
     // Ratios from the pinned GM file, in km³/s². Check integer distances
     // independently of decimal parsing. All three lie within their binade.
     for (index, numerator, denominator) in

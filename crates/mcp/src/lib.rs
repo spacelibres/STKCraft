@@ -64,7 +64,7 @@ const MCP_TOOLS: [(&str, &str); 32] = [
     ("kernel.list", "Inspect SPICE sources. Paths are omitted. Use summary=true for the ordered digest without segment arrays."),
     (
         "kernel.constants",
-        "Inspect host-loaded text PCK constants by NAIF body ID. Supply expectedKernelSetSha256 from kernel.list summary. GM (km^3/s^2) and radii (km) resolve independently. A missing value is null. Do not infer a gravity model or time convention.",
+        "Inspect host-loaded text PCK constants by NAIF body ID. Supply expectedKernelSetSha256 from kernel.list summary. GM (km^3/s^2) and radii (km) resolve independently. A missing value is null. With the digest, compareWith accepts 1 to 31 other distinct body IDs. Set requireComplete to reject missing fields. Do not infer a gravity model or time convention.",
     ),
     (
         "kernel.state",
@@ -1126,6 +1126,14 @@ mod tests {
         assert_eq!(text["valueProof"], "modules.formal.pckConstants");
         assert_ne!(text["proof"]["sourceSha256"], pck["sourceSha256"]);
         assert_eq!(text["reader"], "stkcraft_ephem::spice::TextPck");
+        assert_eq!(text["provider"], "stkcraft-geocalc");
+        assert_eq!(text["profile"], "TextPck::parse_standalone");
+        assert_eq!(text["evidence"], "TextPck::constant_records");
+        assert_eq!(text["review"], "REVIEW-042");
+        assert_eq!(text["comparison"]["maxBodies"], 32);
+        assert_eq!(text["comparison"]["requiresDigest"], true);
+        assert!(WORKFLOW_SKILL.contains("compareWith"));
+        assert!(WORKFLOW_SKILL.contains("TextPck::constant_records"));
         assert_eq!(text["certified"], false);
         assert!(WORKFLOW_SKILL.contains("modules.geometry.textPck"));
         let elliptic = &response["result"]["structuredContent"]["modules"]["geometry"]["elliptic"];
