@@ -137,6 +137,16 @@
       ]
     },
     {
+      "id": "object.relative",
+      "label": "Geometric Relative State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
       "id": "object.subpoint",
       "label": "Object Subpoint",
       "readOnly": true,
@@ -248,5 +258,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "52fc461de454"
+  "contentHash": "aa339adf8311"
 }

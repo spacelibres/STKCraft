@@ -1291,6 +1291,14 @@ impl Engine {
                     params: Some(params::spec::<params::SiteSet>()),
                 },
                 CommandSpec {
+                    id: "object.relative",
+                    label: "Geometric Relative State",
+                    menu: "Object",
+                    effect: Effect::ReadOnly,
+                    run: cmd_object_relative,
+                    params: Some(params::spec::<params::RelativeState>()),
+                },
+                CommandSpec {
                     id: "object.elements",
                     label: "Classical Osculating Elements",
                     menu: "Satellite",

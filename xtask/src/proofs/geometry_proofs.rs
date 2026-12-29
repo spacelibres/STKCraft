@@ -11,7 +11,14 @@ pub(super) struct Input {
     pub(super) theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 8] = [
+pub(super) const INPUTS: [Input; 9] = [
+    Input {
+        file: "Relative.lean",
+        bytes: stkcraft_mathlib4::RELATIVE_LEAN,
+        digest: formal::RELATIVE_SHA256,
+        declared: stkcraft_mathlib4::RELATIVE_SHA256,
+        theorems: &formal::RELATIVE_THEOREMS,
+    },
     Input {
         file: "Osculating.lean",
         bytes: stkcraft_mathlib4::OSCULATING_LEAN,
@@ -145,6 +152,15 @@ mod tests {
         assert_eq!(input.digest, "fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a");
         let source = std::str::from_utf8(input.bytes).unwrap();
         assert!(source.lines().filter_map(|line| line.strip_prefix("#print axioms ")).eq(input.theorems.iter().copied()));
+    }
+
+    #[test]
+    fn every_provider_exports_the_exact_qualified_lean_declarations() {
+        for input in &INPUTS {
+            let source = std::str::from_utf8(input.bytes).unwrap();
+            let declarations = source.lines().filter_map(|s| s.strip_prefix("#print axioms ")).collect::<Vec<_>>();
+            assert_eq!(declarations, input.theorems, "{}", input.file);
+        }
     }
 
     #[test]

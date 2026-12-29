@@ -31,6 +31,8 @@ pub const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
 #[cfg(feature = "geometry")]
 pub mod geometry {
     pub mod osculating;
+    pub mod relative;
+    pub const MAX_INERTIAL_SAMPLES: usize = 64;
     pub use stkcraft_geocalc::State as CartesianState;
     pub use stkcraft_geocalc::ck::CkKernel;
     pub use stkcraft_geocalc::fov::separation;
@@ -44,9 +46,9 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.14";
+    pub const VERSION: &str = "0.1.15";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "1aa3273eb5b232185c843e122853f4c4653af480";
+    pub const REVISION: &str = "e80045bb2a6e006dc37e64057717f832daa65de6";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
@@ -58,6 +60,16 @@ pub mod formal {
     pub const BINARY64_SHA256: &str = "5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882";
     pub const DECIMAL64_SHA256: &str = "08e1433f1f92c9f0b9923fc3cf3a1375e0797a70a3ab208e57d09d23885b1f43";
     pub const OSCULATING_SHA256: &str = "45dc0d98e9f7e3b195037bfc13db1893a42a68ef5a1867ec85b13dedeb7a57bb";
+    pub const RELATIVE_SHA256: &str = "5e5284e6dc28e13d404294991cc4d6b08c78a801e208326621327064f39d2b17";
+    pub const RELATIVE_THEOREMS: [&str; 7] = [
+        "Stkcraft.GeoCalc.relative_radius",
+        "Stkcraft.GeoCalc.relative_axis_positive",
+        "Stkcraft.GeoCalc.relative_axis_negative",
+        "Stkcraft.GeoCalc.relative_reverse",
+        "Stkcraft.GeoCalc.relative_ra",
+        "Stkcraft.GeoCalc.relative_dec",
+        "Stkcraft.GeoCalc.relative_speed",
+    ];
     pub const OSCULATING_THEOREMS: [&str; 7] = [
         "Stkcraft.GeoCalc.osc_momentum",
         "Stkcraft.GeoCalc.osc_eccentricity",
@@ -165,7 +177,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "a87b0ec3dbf6ff1fc5cab15cf1d7e851787998d590bf83f3f3f9b8c03ea0b1d5"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "8539304ee21d090e7d44e781f6bda29d4ef816df8110076ff69baad23b8aba13"),
+        ("formal", "STKCraft-MathLib4", "4987856cdbb72d81f71796c50ee17745f85dbb4c23f2a1a9365cca68ef88307c"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -183,7 +195,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2eo",
+        "planRevision":"P2ep",
         "updated":"2026-12-30"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -265,6 +277,9 @@ pub fn catalog() -> Value {
             }
         },
         "geometry":{
+            "relative":{"command":"object.relative","provider":"GeoCalc","function":"state_columns","originNaifId":399,
+                 "frames":["icrf","j2000","gcrf"],"rangeRateFormula":"access.range.rate","proof":"modules.formal.relative",
+                 "projectQuery":false,"correction":"none","direction":"toMinusFrom"},
             "osculating":{"command":"object.elements","provider":"GeoCalc","function":"elements_from_state","originNaifId":399,
                 "gm":"geocentricTtScaled","frames":["icrf","j2000","gcrf"],"proof":"modules.formal.osculating",
                 "projectQuery":false,"meanTleElements":false},
@@ -367,6 +382,8 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "relative":{"sourceSha256":formal::RELATIVE_SHA256,"theorems":formal::RELATIVE_THEOREMS,
+                "scope":"realRelativeIdentities","certified":false},
             "osculating":{"sourceSha256":formal::OSCULATING_SHA256,"theorems":formal::OSCULATING_THEOREMS,
                 "source":"formal/GeoCalc/Osculating.lean","scope":"realConicIdentities",
                 "rustCorrespondence":"unverified","certified":false},

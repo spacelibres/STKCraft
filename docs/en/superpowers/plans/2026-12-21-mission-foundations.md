@@ -2287,3 +2287,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Use the separate proof and geometry libraries for seven real claims and state conversion. Bind the verified GM and mission state once per request. Check Earth ownership and three inertial bases.
 2. Reproduce the missing command. Exercise analytical quadrature, closed and open conics, degenerate input, duplicate times, source changes, saved project replay and the restricted tool list.
 3. Invert the pinned ISS OEM cubic Hermite states and reconstruct each at its own epoch with the separate forward implementation. For 64 samples at intervals of 22.5 minutes, the largest component differences here were about 4.63e−10 km and 4.78e−13 km/s. This measures numerical round-trip consistency only.
+
+### P2ep · G2 / F2 / H4 · Simultaneous relative motion
+
+1. Resolve both endpoints at one epoch on one snapshot. Reuse the bounded grid for object.elements. Preserve both identities. Use GeoCalc for equatorial angles and the common access projection for range rate.
+2. With Z = −8 km and VZ = +2 km/s, GeoCalc 0.2.23 state columns returned +2 instead of −2 km/s. Keep the host independent of the affected field. Check both Z directions, transverse singularities, time collisions, reversed endpoints and absent interpolated states. Pin the seven MathLib4 0.1.15 declarations separately.
+3. Reopen the pinned ISS OEM project with the IERS daily table. Compare YARL, GODL and GRZL against the cubic Hermite state at 64 epochs each, spaced 22.5 TAI minutes apart. In this replay the largest absolute differences against direct Cartesian projections were 1.78e−15 km/s for range rate, 6.94e−18 rad/s for right ascension rate and 2.61e−18 rad/s for declination rate (rounded up). No independent orbit or STK accuracy conclusion.

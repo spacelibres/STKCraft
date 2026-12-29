@@ -169,6 +169,16 @@
       ]
     },
     {
+      "id": "object.relative",
+      "label": "Geometric Relative State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
       "id": "object.subpoint",
       "label": "Object Subpoint",
       "readOnly": true,
@@ -294,5 +304,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "9f9ba10e2852"
+  "contentHash": "9ad25191f57b"
 }

@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.139] - 2026-12-30
+
+### Changes
+
+- P2ep · 2026-12-30 · G2 / F2 / H4 · Query relative Cartesian states, range, signed range rate, right ascension, declination and their local rates from two simultaneous mission states. Reuse the sampling contract for classical elements.
+
+### Migration
+
+- P2ep · New read-only object.relative tool for local projects. Both sources and the TAI grid stay attached to the result. No project storage or account permission change.
+
+### Validation
+
+- P2ep · Reproduced the missing command and the negative-axis range sign error. Verify the seven MathLib4 0.1.15 identities, both endpoint orders and unsupported inputs. All 90 CLI integration tests passed with the normally ignored tests enabled.
+
+### Limitations
+
+- P2ep · Earth-owned objects with inertial ICRF, GCRF or J2000 axes. No signal delay, aberration, refraction or visibility decision. Velocity projections need not differentiate a propagated ephemeris. No STK accuracy or floating-point proof claim.
+
 ## [0.1.138] - 2026-12-30
 
 ### Changes

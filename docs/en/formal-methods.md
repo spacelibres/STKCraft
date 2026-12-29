@@ -4,6 +4,10 @@
 
 STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4), `stkcraft-formal`). mathlib4 is a formal mathematics library, not a numerical library, and has no runtime directly callable from Rust — embedding it as a "math dependency" would bring a GB-scale toolchain, minute-scale builds and an uncontrollable runtime, so it is used only as a **development-time proof layer**.
 
+## P2ep
+
+[Relative.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e80045bb2a6e006dc37e64057717f832daa65de6/formal/GeoCalc/Relative.lean) differentiates the squared range in a shared inertial basis for differentiable states at nonzero separation. Seven theorems include both axial signs, reversal, local angular projections and squared speed decomposition. Compare `providerPins.formal.relativeSha256` with `modules.formal.relative.sourceSha256`. The proof does not identify a propagator's output velocity with the derivative of its sampled position or certify floating-point results.
+
 ## P2eo
 
 [Seven conic claims](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Osculating.lean) check squared momentum, squared eccentricity, the energy relation, all three conic classes and the nonparabolic periapsis formula over the reals. Use one origin, epoch and inertial basis, positive radius and GM, and nonzero angular momentum. See [NAIF OSCLTX](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscltx_c.html) and Vallado, fourth edition, chapter 2. Inspect `modules.formal.osculating` and run `cargo xtask lean` for the pinned source, declaration order and axioms. Floating-point correspondence, angle recovery and input accuracy remain unproved.

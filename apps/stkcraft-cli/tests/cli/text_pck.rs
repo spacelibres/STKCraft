@@ -2,6 +2,93 @@ use super::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+#[test]
+#[ignore = "requires the pinned ISS OEM and IERS daily data"]
+fn relative_oem_three_site_projection_and_saved_mcp_replay() {
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    let project = temp_path("relative-oem.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let args = ["--project", project.to_str().unwrap(), "--eop-file", &file, "--read-only"];
+    let times: Vec<_> = (0..64).map(|i| f64::from(i) * 22.5).collect();
+    let mut worst = [0_f64; 3];
+    for site in ["YARL", "GODL", "GRZL"] {
+        let params = json!({"from":site,"to":"Cubic","timesMinutes":times});
+        let result = engine.execute("object.relative", &params).unwrap();
+        let replies = query(
+            &args,
+            &[call(1, "object.relative", params), call(2, "object.relative", json!({"from":site,"to":"Nodes","timesMinutes":[0,1.25]}))],
+        );
+        let rejected = &replies[2];
+        assert!(rejected.get("error").is_some() || rejected["result"]["isError"] == true);
+        assert!(rejected.pointer("/result/structuredContent/samples").is_none());
+        let parsed = &replies[1]["result"]["structuredContent"];
+        assert_eq!(parsed["fromId"], result["fromId"]);
+        assert_eq!(parsed["toId"], result["toId"]);
+        let actual = parsed["samples"].as_array().unwrap();
+        assert_eq!(actual.len(), 64);
+        for (i, row) in actual.iter().enumerate() {
+            let expected = &result["samples"][i];
+            assert_eq!(row["epochTai"], expected["epochTai"]);
+            assert_eq!(row["stateContext"]["sources"], expected["stateContext"]["sources"]);
+            assert!(row["stateContext"]["dailyEop"].is_object());
+            let number = |k: &str| row[k].as_f64().unwrap();
+            let xyz = |k: &str| [0, 1, 2].map(|j: usize| row[k][j].as_f64().unwrap());
+            let [x, y, z] = xyz("positionKm");
+            let [u, v, w] = xyz("velocityKmS");
+            // Independent algebra, not the provider's inverse trigonometric Jacobian.
+            let h = x.hypot(y);
+            let r = h.hypot(z);
+            let radial = (x * u + y * v + z * w) / r;
+            let ra_dot = (x * v - y * u) / (h * h);
+            let dec_dot = (w * h - z * (x * u + y * v) / h) / (r * r);
+            for (j, (k, reference)) in
+                [("rangeRateKmS", radial), ("rightAscensionRateRadS", ra_dot), ("declinationRateRadS", dec_dot)].into_iter().enumerate()
+            {
+                let delta = (number(k) - reference).abs();
+                worst[j] = worst[j].max(delta);
+                assert!(delta < 2e-13, "{site} {i} {k} {delta:e}");
+                assert!((number(k) - expected[k].as_f64().unwrap()).abs() < 2e-14);
+            }
+            let (sa, ca) = number("rightAscensionRad").sin_cos();
+            let (sd, cd) = number("declinationRad").sin_cos();
+            let d = number("rangeKm");
+            for (a, b) in [(x, d * ca * cd), (y, d * sa * cd), (z, d * sd)] {
+                assert!((a - b).abs() < 5e-10);
+            }
+        }
+    }
+    eprintln!("RELATIVE_ISS samples=192 max_abs_km_s_rad_s_rad_s={worst:?}");
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+fn relative_project_uses_common_states_without_kernel_or_write_access() {
+    let project = temp_path("relative-sample.stkcraft");
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let saved = std::fs::read(&project).unwrap();
+    let rows = query(
+        &["--project", project.to_str().unwrap(), "--read-only"],
+        &[
+            call(1, "object.relative", json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5"})),
+            call(2, "object.relative", json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","frame":"ecef"})),
+        ],
+    );
+    let out = &rows[1]["result"]["structuredContent"];
+    assert_eq!(out["samples"].as_array().unwrap().len(), 1);
+    assert_eq!(out["rangeRateFormula"], "access.range.rate");
+    assert!(rows[2].get("result").is_none());
+    assert_eq!(std::fs::read(&project).unwrap(), saved);
+    std::fs::remove_file(project).unwrap();
+}
+
 fn call(id: u8, name: &str, arguments: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})
 }
