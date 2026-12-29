@@ -11,7 +11,14 @@ pub(super) struct Input {
     theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 3] = [
+pub(super) const INPUTS: [Input; 4] = [
+    Input {
+        file: "CkHistory.lean",
+        bytes: stkcraft_mathlib4::CK_HISTORY_LEAN,
+        digest: formal::CK_HISTORY_SHA256,
+        declared: stkcraft_mathlib4::CK_HISTORY_SHA256,
+        theorems: &formal::CK_HISTORY_THEOREMS,
+    },
     Input {
         file: "CkWindow.lean",
         bytes: stkcraft_mathlib4::CK_WINDOW_LEAN,
@@ -46,8 +53,8 @@ impl Input {
 
     pub(super) fn audit(&self, output: &str) -> Result<()> {
         audited!("ck_proofs::Input::audit", serde_json::json!({"source":self.digest,"bytes":output.len(),"theorems":self.theorems.len()}), {
-            // The pinned compiler prints the same three axioms in two orders.
-            // Require the entire set once per theorem and no other declarations.
+            // Order varies. Match each exact audited set, including the
+            // smaller sets for search and reset, without allowing additions.
             ensure!(output.len() <= 4096, "oversized CK proof audit");
             let mut lines = output.lines();
             for name in self.theorems {
@@ -56,9 +63,13 @@ impl Input {
                     .strip_prefix(&format!("'{name}' depends on axioms: ["))
                     .and_then(|s| s.strip_suffix(']'))
                     .context("unexpected CK proof declaration")?;
+                let required: &[&str] = match *name {
+                    "Stkcraft.GeoCalc.ck_scan_miss" => &["propext", "Quot.sound"],
+                    "Stkcraft.GeoCalc.ck_scan_priority" | "Stkcraft.GeoCalc.ck_batch_reset" | "Stkcraft.GeoCalc.ck_batch_reverse" => &["propext"],
+                    _ => &ALLOWED_AXIOMS,
+                };
                 ensure!(
-                    list.split(", ").count() == ALLOWED_AXIOMS.len()
-                        && ALLOWED_AXIOMS.iter().all(|expected| list.split(", ").any(|a| a == *expected)),
+                    list.split(", ").count() == required.len() && required.iter().all(|expected| list.split(", ").any(|a| a == *expected)),
                     "unexpected CK proof axioms for {name}"
                 );
             }
@@ -91,9 +102,25 @@ mod tests {
     #[test]
     fn only_complete_ordered_ck_reports_with_reviewed_axioms_pass() {
         for input in &INPUTS {
-            let mut lines: Vec<_> =
-                input.theorems.iter().map(|name| format!("'{name}' depends on axioms: [propext, Classical.choice, Quot.sound]")).collect();
+            let mut lines: Vec<_> = input
+                .theorems
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let axioms = match (input.file, i) {
+                        ("CkHistory.lean", 0) => "propext, Quot.sound",
+                        ("CkHistory.lean", 1..=3) => "propext",
+                        _ => "propext, Classical.choice, Quot.sound",
+                    };
+                    format!("'{name}' depends on axioms: [{axioms}]")
+                })
+                .collect();
             let valid = lines.join("\n");
+            assert!(input.audit(&valid).is_ok(), "{}", input.file);
+            assert!(input.audit(&valid.replacen("propext", "propext, Classical.choice", 1)).is_err());
+            if input.file == "CkHistory.lean" {
+                assert!(input.audit(&valid.replacen("[propext]", "[propext, Classical.choice, Quot.sound]", 1)).is_err());
+            }
             for other in &INPUTS {
                 assert_eq!(other.audit(&valid).is_ok(), input.file == other.file);
             }
