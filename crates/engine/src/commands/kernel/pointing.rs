@@ -1,0 +1,108 @@
+//! Explicit host capability for native CK. Never infer an instrument from a
+//! scenario object or interpret an ET second value as encoded ticks.
+use crate::*;
+use stkcraft_ephem::spice::CkSnapshot;
+use stkcraft_modules::{releases, time::SclkTimeSystem};
+
+pub(crate) struct PointingSource {
+    pub(super) identity: Value,
+    snapshot: CkSnapshot<'static>,
+}
+
+impl Engine {
+    /// Install one immutable, verified native CK for the lifetime of this host.
+    /// Replacing a clock or selector requires a new host. No file or scenario
+    /// command can install a source on behalf of a client.
+    pub fn bind_pointing(&mut self, snapshot: CkSnapshot<'static>) -> Result<String, EngineError> {
+        let descriptors = snapshot.descriptors();
+        let first = descriptors.first().copied();
+        let count = descriptors.len();
+        let result = (|| {
+            if self.pointing.is_some() {
+                return Err(invalid_params("native CK already bound"));
+            }
+            let row = first.ok_or_else(|| invalid_params("empty CK selection"))?;
+            let binding = row.binding;
+            let clock = row.clock;
+            // The digest identifies the *evaluation*, including clock assignment,
+            // selectors and provider versions. CK bytes alone are ambiguous.
+            let mut hash = Sha256::new();
+            for field in [
+                b"stkcraft.ck.checked.v1".as_slice(),
+                &binding.ck_sha256,
+                &clock.sclk_sha256,
+                clock.lsk_sha256.as_ref().map_or(&[][..], |v| v.as_slice()),
+                &binding.spacecraft_id.to_le_bytes(),
+                &binding.instrument.to_le_bytes(),
+                &binding.frame.to_le_bytes(),
+                releases::GEOMETRY_SHA256.as_bytes(),
+                releases::TIME_SHA256.as_bytes(),
+            ] {
+                hash_field(&mut hash, field);
+            }
+            let pin = hex_digest(&hash.finalize().into());
+            let identity = json!({"sha256":pin,"ckSha256":hex_digest(&binding.ck_sha256),
+                "sclkSha256":hex_digest(&clock.sclk_sha256),"lskSha256":clock.lsk_sha256.as_ref().map(hex_digest),
+                "spacecraft":binding.spacecraft_id,"instrument":binding.instrument,"frame":binding.frame,
+                "clockSystem":match clock.parallel {SclkTimeSystem::Tdb => "TDB", SclkTimeSystem::Tdt => "TDT"},
+                "descriptors":count,"geometryPackageSha256":releases::GEOMETRY_SHA256,
+                "timePackageSha256":releases::TIME_SHA256,"quaternionPolicy":"checked"});
+            self.pointing = Some(Box::new(PointingSource { identity, snapshot }));
+            Ok(pin)
+        })();
+        stkcraft_trace::function_result("engine::Engine::bind_pointing", || {
+            json!({
+                "input":{"descriptors":count,"binding":first.map(|row|json!({"ck":row.binding.ck_sha256,
+                    "sclk":row.clock.sclk_sha256,"lsk":row.clock.lsk_sha256,"spacecraft":row.binding.spacecraft_id,
+                    "instrument":row.binding.instrument,"frame":row.binding.frame}))},
+                "output":{"source_sha256":result.as_ref().ok()},"error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
+    }
+
+    /// Used by session catalogs to exclude tools without a host capability.
+    pub fn has_pointing_source(&self) -> bool {
+        let bound = self.pointing.is_some();
+        stkcraft_trace::function_result("engine::Engine::has_pointing_source", || {
+            json!({
+                "input":{"source":self.pointing.as_ref().map(|p|p.identity.get("sha256"))},
+                "output":{"bound":bound},"error":false
+            })
+        });
+        bound
+    }
+}
+
+pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let result = (|| {
+        let source = engine.pointing.as_ref().ok_or_else(|| invalid_params("no native CK bound by host"))?;
+        let expected = params
+            .get("expectedSourceSha256")
+            .and_then(Value::as_str)
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| invalid_params("expectedSourceSha256 must be a SHA-256 digest"))?;
+        if !source.identity["sha256"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(expected)) {
+            return Err(EngineError::StaleAnalysis);
+        }
+        let tick = required_number(params, &["encodedTicks"])?;
+        if !tick.is_finite() || tick < 0. {
+            return Err(invalid_params("expected finite nonnegative encodedTicks"));
+        }
+        let rates = optional_bool(params, "requireRates", false)?;
+        let hit = source.snapshot.pointing(tick, rates)?;
+        Ok(json!({"source":source.identity,"found":hit.is_some(),"encodedTicks":tick,"toleranceTicks":0,
+            "requireRates":rates,"etTdbSeconds":hit.map(|p|p.et_tdb_s),
+            "referenceToInstrument":hit.map(|p|p.reference_to_instrument),
+            "angularVelocityRadS":hit.and_then(|p|p.angular_velocity_rad_s),
+            "angularVelocityFrame":"reference","certified":false}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_kernel_pointing", || {
+        json!({
+            "input":{"source":engine.pointing.as_ref().map(|p|&p.identity),"encoded_ticks":params.get("encodedTicks").and_then(Value::as_f64),
+                "require_rates":params.get("requireRates").and_then(Value::as_bool),"tolerance_ticks":0},
+            "output":result.as_ref().ok(),"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}

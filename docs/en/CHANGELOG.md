@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.125] - 2026-12-29
+
+### Changes
+
+- P2ec · 2026-12-29 · G2 / T2 / H4. Share one immutable, host-bound CK between Rust, CLI and read-only MCP queries. Add `kernel.pointing`, an independent source digest and explicit rate selection. Keep the original TDB and TDT clock providers.
+
+### Migration
+
+- P2ec · Legacy Rust `CkState.angular_velocity_rad_s` now uses `Option<[f64; 3]>`. Match `Some(v)` before accessing components. A legacy type-3 fixture returns `None` and JSON `null` instead of fabricated zero rates. Native CK uses encoded ticks. No project migration. Recompute legacy type-3 attitudes after correcting stationary and sign-reversed interpolation and rejecting malformed time order.
+
+### Validation
+
+- P2ec · Reproduced absent command and false zero rates. Checked 24 Cassini endpoint probes, synthetic CK1 gaps and source errors. For CK4–6, 373 hits matched the frozen values bitwise and 291 misses matched. See the plan for excluded rows.
+
+### Limitations
+
+- P2ec · Single host binding, native frame, type-1 clock, zero tick tolerance. No cloud CK upload, mission attitude assignment, new algorithm proof or STK equivalence claim.
+
 ## [0.1.124] - 2026-12-29
 
 ### Changes

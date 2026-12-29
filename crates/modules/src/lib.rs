@@ -111,7 +111,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2eb",
+        "planRevision":"P2ec",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -147,6 +147,10 @@ pub fn catalog() -> Value {
         "binding":["spacecraftId","instrument","frame","ckSha256"],
         "scope":"descriptor endpoints only","pointing":cfg!(feature="geometry"),"largeFileDescriptors":"LTL-IEEE",
         "snapshot":{"entry":"Type1Clock::ck_snapshot","query":"CkSnapshot::pointing",
+          "ownedEntry":"Type1Clock::into_ck_snapshot","binding":"Engine::bind_pointing",
+          "command":"kernel.pointing","hostSelectionRequired":true,"mcpFileSelection":false,
+          "pin":"kernel.list.pointingSource.sha256","timeInput":"encodedTicks","etOutput":"TDB seconds past J2000",
+          "miss":"found=false","missingAngularVelocity":null,
           "binary":["LTL-IEEE","BIG-IEEE"],"maxBytes":MAX_BINARY_KERNEL_MEMORY_BYTES,
           "toleranceTicks":0,"rotation":"referenceToInstrument","angularVelocity":"reference rad/s",
           "review":"geocalc://ck-layout","provider":"stkcraft-geocalc","revision":releases::GEOMETRY_REVISION,

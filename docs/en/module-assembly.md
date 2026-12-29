@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2eb
+Updated 2026-12-29 · P2ec
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,14 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2ec · G2 / T2 / H4 Native instrument pointing
+
+The host moves one verified `Type1Clock` into `CkSnapshot` and calls `Engine::bind_pointing` once. The same `kernel.pointing` handler serves Rust, CLI and local MCP. GeoCalc 0.2.18 evaluates the native orientation. The time provider interprets continuous encoded ticks. Both remain pinned. The host neither infers a spacecraft ID from an instrument nor applies a frame conversion. See [CLI](cli.md).
+
+`kernel.list` reports `pointingSource` only for this binding. Its SHA-256 covers a domain tag, CK, SCLK and optional LSK digests, spacecraft, instrument, native frame, geometry and time package identities. Each field is length-prefixed. The ordered orbit kernel digest is unchanged. One source cannot replace another in a live host. Descriptor count is not an availability test. The authenticated project allowlist has no pointing or file-loading command.
+
+Only the legacy five-integer type-3 fixture uses [short-arc quaternion interpolation, Khronos glTF 2.0 appendix C.4](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#spherical-linear-interpolation). For a zero angle use the limiting weights. At a half-turn retain the arc selected by the stored signs. Exact nodes retain their normalized signs. Validate the entire time order before returning an attitude. Missing rates stay absent. This fixture has no algorithm proof or native CK certification.
 
 ### P2eb · G2 / F2 Quaternion evidence and the active evaluator
 

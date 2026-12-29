@@ -346,6 +346,8 @@ pub struct Engine {
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
     kernels: Vec<Arc<LoadedKernel>>,
+    // Process-local attitude source, separate from the orbital kernel set.
+    pointing: Option<Box<PointingSource>>,
     analysis: analysis::Slot,
     /// Verified OEM ephemerides of this session by verified file identity and interpolation policy, or why a referenced file is unavailable.
     oem_sources: HashMap<stkcraft_scenario::OemSource, Result<Arc<stkcraft_formats::oem::OemEphemeris>, String>>,
@@ -1433,6 +1435,14 @@ impl Engine {
                     params: Some(params::spec::<params::KernelTrajectory>()),
                 },
                 CommandSpec {
+                    id: "kernel.pointing",
+                    label: "Native CK Pointing",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_pointing,
+                    params: Some(params::spec::<params::KernelPointing>()),
+                },
+                CommandSpec {
                     id: "kernel.orientation",
                     label: "Kernel Orientation",
                     menu: "Kernel",
@@ -1572,6 +1582,7 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            pointing: None,
             analysis: analysis::Slot::default(),
             oem_sources: HashMap::new(),
             project_files: Arc::default(),

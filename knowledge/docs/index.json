@@ -82,7 +82,7 @@
   {
     "title": "STKCraft 命令行（CLI）",
     "path": "docs/cli.md",
-    "summary": "`stkcraft-cli info --compute` 输出一个 JSON 对象，包含 `protocolVersion`、`softwareVersion`、限制和每个命令的 `effect`、`task`、`inputSchema`。这份清单面向受信任的本机 Rust 客户端，MCP 权限以会话的 `tools/list` 为准。原有 `info` 保留文本输出。`run` 依次等待各命令"
+    "summary": "单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk S"
   },
   {
     "title": "贡献者记录（contributors）",
@@ -227,7 +227,7 @@
   {
     "title": "STKCraft command line (CLI)",
     "path": "docs/en/cli.md",
-    "summary": "`stkcraft-cli info --compute` emits one JSON object. Inspect `protocolVersion`, `softwareVersion`, limits and each command's `effect`, `task` and `inputSchema`. This describes a trusted local Rust cli"
+    "summary": "Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --fra"
   },
   {
     "title": "Contributor records (contributors)",

@@ -1,0 +1,106 @@
+//! Host-only startup selection. MCP requests never contain a file selector.
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::json;
+use std::io::Read;
+use stkcraft_engine::Engine;
+use stkcraft_ephem::spice::{CkBinding, ClockText, MAX_BINARY_KERNEL_MEMORY_BYTES, MAX_CLOCK_TEXT_BYTES, Type1Clock};
+use stkcraft_trace::function_result;
+
+#[derive(clap::Args, Debug)]
+pub(super) struct Selection {
+    /// Native CK. Supply an independently reviewed digest and local file.
+    #[arg(long, value_name = "SHA256:PATH")]
+    ck: Option<String>,
+    /// Type-1 spacecraft clock.
+    #[arg(long, value_name = "SHA256:PATH")]
+    sclk: Option<String>,
+    /// Leap seconds kernel required only for a TDT clock.
+    #[arg(long, value_name = "SHA256:PATH")]
+    clock_lsk: Option<String>,
+    /// NAIF spacecraft ID for the selected clock. Never inferred from the instrument.
+    #[arg(long, allow_negative_numbers = true)]
+    spacecraft: Option<i32>,
+    /// CK instrument ID.
+    #[arg(long, allow_negative_numbers = true)]
+    instrument: Option<i32>,
+    /// Native reference frame ID.
+    #[arg(long, allow_negative_numbers = true)]
+    frame: Option<i32>,
+}
+
+// Decode the host pin but leave comparison against the original bytes to
+// Type1Clock and CkSnapshot. Do not reopen the file after verification.
+fn read_input(spec: &str, limit: u64) -> Result<(Vec<u8>, [u8; 32])> {
+    let result = (|| {
+        let (pin, path) = spec.split_once(':').context("expected SHA256:PATH")?;
+        ensure!(pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()) && !path.is_empty(), "invalid CK or clock selector");
+        let mut digest = [0; 32];
+        for (byte, pair) in digest.iter_mut().zip(pin.as_bytes().chunks_exact(2)) {
+            *byte = u8::from_str_radix(std::str::from_utf8(pair)?, 16)?;
+        }
+        let file = std::fs::File::open(path).context("cannot open selected input")?;
+        let metadata = file.metadata()?;
+        let len = metadata.len();
+        ensure!(metadata.is_file() && (1..=limit).contains(&len), "input must be a nonempty regular file within its limit");
+        let mut bytes = vec![0u8; usize::try_from(len)?];
+        let mut file = file;
+        file.read_exact(&mut bytes)?;
+        ensure!(file.read(&mut [0])? == 0, "selected input grew while reading");
+        Ok((bytes, digest))
+    })();
+    function_result("cli::pointing::read_input", || {
+        json!({
+            "input":{"byte_limit":limit},"output":result.as_ref().ok().map(|(v,pin)|json!({"bytes":v.len(),"expected_sha256":pin})),"error":result.is_err()
+        })
+    });
+    result
+}
+
+impl Selection {
+    pub(super) fn bind(&self, engine: &mut Engine) -> Result<Option<String>> {
+        let _scope = engine.debug_trace_scope();
+        let result = (|| {
+            let (ck, sclk, spacecraft_id, instrument, frame) = match (&self.ck, &self.sclk, self.spacecraft, self.instrument, self.frame) {
+                (None, None, None, None, None) if self.clock_lsk.is_none() => return Ok(None),
+                (Some(ck), Some(sclk), Some(id), Some(inst), Some(frame)) => (ck, sclk, id, inst, frame),
+                _ => bail!("native CK selection requires --ck, --sclk, --spacecraft, --instrument and --frame"),
+            };
+            let (pool, sha256) = read_input(sclk, MAX_CLOCK_TEXT_BYTES as u64)?;
+            let lsk = self.clock_lsk.as_deref().map(|s| read_input(s, MAX_CLOCK_TEXT_BYTES as u64)).transpose()?;
+            let clock = Type1Clock::load(
+                spacecraft_id,
+                ClockText { bytes: &pool, sha256 },
+                lsk.as_ref().map(|(data, sha)| ClockText { bytes: data, sha256: *sha }),
+            )?;
+            let (image, ck_sha256) = read_input(ck, MAX_BINARY_KERNEL_MEMORY_BYTES)?;
+            let snapshot = clock.into_ck_snapshot(image, CkBinding { spacecraft_id, instrument, frame, ck_sha256 })?;
+            Ok(Some(engine.bind_pointing(snapshot)?))
+        })();
+        function_result("cli::pointing::Selection::bind", || {
+            json!({
+                "input":{"ck":self.ck.is_some(),"sclk":self.sclk.is_some(),"lsk":self.clock_lsk.is_some(),"spacecraft":self.spacecraft,
+                    "instrument":self.instrument,"frame":self.frame},"output":{"source_sha256":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    pub(super) fn query(&self, mut engine: Engine, ticks: f64, rates: bool) -> Result<()> {
+        let _scope = engine.debug_trace_scope();
+        let result = (|| {
+            let pin = self.bind(&mut engine)?.context("pointing requires a native CK selection")?;
+            ensure!(ticks.is_finite(), "encoded ticks must be finite");
+            let output = engine.execute("kernel.pointing", &json!({"expectedSourceSha256":pin,"encodedTicks":ticks,"requireRates":rates}))?;
+            use std::io::Write;
+            writeln!(std::io::stdout().lock(), "{output}")?;
+            Ok(output)
+        })();
+        function_result("cli::pointing::Selection::query", || {
+            json!({
+                "input":{"encoded_ticks":ticks,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
+                "output":result.as_ref().ok(),"error":result.is_err()
+            })
+        });
+        result.map(|_| ())
+    }
+}

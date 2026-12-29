@@ -945,6 +945,9 @@ fn tool_text(response: &Value) -> Value {
 #[path = "../../../tests/support/binary_pck.rs"]
 mod pck_fixture;
 
+#[path = "cli/native_pointing.rs"]
+mod native_pointing;
+
 #[test]
 fn verified_orientation_mcp_uses_host_selection_only() {
     use serde_json::json;

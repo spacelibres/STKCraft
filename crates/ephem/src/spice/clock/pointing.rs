@@ -12,7 +12,7 @@ use stkcraft_trace::{function_result, json};
 /// Descriptors can overlap or contain gaps. Query the native reader to
 /// establish availability. No path lookup or clock selection occurs later.
 pub struct CkSnapshot<'a> {
-    clock: &'a Type1Clock,
+    clock: std::borrow::Cow<'a, Type1Clock>,
     binding: CkBinding,
     kernel: CkKernel,
     pub(super) times: Vec<CkDescriptorTime>,
@@ -100,7 +100,7 @@ impl Type1Clock {
             if times.is_empty() {
                 return Err(SpiceError::OutOfRange);
             }
-            Ok(CkSnapshot { clock: self, binding, kernel, times })
+            Ok(CkSnapshot { clock: std::borrow::Cow::Borrowed(self), binding, kernel, times })
         })();
         function_result("ephem::Type1Clock::ck_snapshot", || {
             json!({
@@ -109,6 +109,25 @@ impl Type1Clock {
                     "geometry":stkcraft_modules::releases::GEOMETRY_REVISION},
                 "output":{"segments":result.as_ref().ok().map(|s|s.times.len())},"error":result.is_err()
             })
+        });
+        result
+    }
+}
+
+impl Type1Clock {
+    /// Move the clock into the verified snapshot for a long-lived host.
+    /// Validation and the native reader are shared with borrowed queries.
+    pub fn into_ck_snapshot(self, image: Vec<u8>, binding: CkBinding) -> Result<CkSnapshot<'static>, SpiceError> {
+        let input_len = image.len();
+        let source = self.source;
+        let result = (|| {
+            let CkSnapshot { kernel, times, .. } = self.ck_snapshot(image, binding)?;
+            Ok(CkSnapshot { clock: std::borrow::Cow::Owned(self), binding, kernel, times })
+        })();
+        function_result("ephem::Type1Clock::into_ck_snapshot", || {
+            json!({"input":{"bytes":input_len,"ck_sha256":binding.ck_sha256,"sclk_sha256":source.sclk_sha256,
+                "lsk_sha256":source.lsk_sha256,"spacecraft":binding.spacecraft_id,"instrument":binding.instrument,"frame":binding.frame},
+                "output":{"segments":result.as_ref().ok().map(|s|s.times.len())},"error":result.is_err()})
         });
         result
     }

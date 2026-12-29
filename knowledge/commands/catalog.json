@@ -2848,6 +2848,45 @@
     }
   },
   {
+    "id": "kernel.pointing",
+    "label": "Native CK Pointing",
+    "namespace": "kernel",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [],
+    "requiredParams": [
+      "expectedSourceSha256",
+      "encodedTicks"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Query the host-selected native CK at zero tick tolerance.",
+      "properties": {
+        "encodedTicks": {
+          "description": "Continuous encoded spacecraft clock ticks for this source.",
+          "format": "double",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "expectedSourceSha256": {
+          "description": "Identity from kernel.list pointingSource.sha256, distinct from the orbit kernel set.",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "requireRates": {
+          "description": "Only search segments that supply angular velocity. Default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "expectedSourceSha256",
+        "encodedTicks"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "kernel.orientation",
     "label": "Kernel Orientation",
     "namespace": "kernel",

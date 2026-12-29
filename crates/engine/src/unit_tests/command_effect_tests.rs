@@ -281,6 +281,7 @@ fn representative_params(id: &str) -> Value {
         "kernel.state" => json!({"target": 399, "center": 0, "et": 0.0}),
         "kernel.trajectory" => json!({"target": 399, "center": 0, "startEt": 0.0, "stopEt": 60.0, "stepSeconds": 60.0}),
         "kernel.orientation" => json!({"body": 399, "et": 0.0}),
+        "kernel.pointing" => json!({"expectedSourceSha256":"0".repeat(64),"encodedTicks":4.0}),
         "standards.search" => json!({"query": "orbit"}),
         "standards.get" => json!({"path": "missing.txt"}),
         "knowledge.search" => json!({"query": "satellite", "limit": 5}),
