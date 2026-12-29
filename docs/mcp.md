@@ -1,6 +1,10 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft MCP server
+
+## 工程会话 · 0.1.132
+
+选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
 
 ## 已验证范围 · 0.1.116
 

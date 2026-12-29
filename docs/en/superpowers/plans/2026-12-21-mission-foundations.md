@@ -2250,3 +2250,8 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reproduce misclassification by comments, empty data, invalid high-priority overrides and truncated radii. Make the ephemeris reader the only authority on assignments, GM and axes.
 2. Pin ordered inputs at process startup. Use the existing command for read-only MCP. Resolve GM and radii separately, reject stale sets and omit paths. Leave project permissions unchanged.
 3. Apply the existing ordered-search lemmas to both lookups. Compare the complete synthetic precedence matrix and pinned originals. Recheck the private host pairing and the shared catalog.
+
+### P2ej · H4 / I2 · Project tool scope
+
+1. Reproduce generic local tools entering the selected project catalog. Intersect the existing project list and explicit knowledge tools with read-only commands.
+2. Check the exact tool set, inline calls, tasks and protocol renegotiation. Preserve local behavior and verify project revision and web resource pairing.

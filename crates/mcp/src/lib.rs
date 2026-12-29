@@ -457,11 +457,54 @@ pub enum Access {
 /// # Errors
 /// Stops on a read, write or flush error. A failed write does not roll back
 /// a command already executed in a read-write session.
-pub fn serve(engine: &mut Engine, access: Access, mut reader: impl BufRead, mut writer: impl Write) -> io::Result<usize> {
+pub fn serve(engine: &mut Engine, access: Access, reader: impl BufRead, writer: impl Write) -> io::Result<usize> {
     let _scope = engine.debug_trace_scope();
-    let read_only = access == Access::ReadOnly;
+    let result = serve_scoped(engine, Scope::Local(access), reader, writer);
+    stkcraft_trace::function_result("mcp::serve", || {
+        serde_json::json!({"input":{"read_only":access == Access::ReadOnly,"project":false},
+            "output":{"responses":result.as_ref().ok()},"error":result.as_ref().err().map(|e|format!("{:?}",e.kind()))})
+    });
+    result
+}
+
+/// Serve a host-selected project revision using only read-only project
+/// queries and static knowledge. The host checks its grant and revision
+/// before each transfer. No protocol request can change this scope.
+///
+/// # Errors
+/// Returns the stream error on a failed read, write or flush.
+pub fn serve_project(engine: &mut Engine, reader: impl BufRead, writer: impl Write) -> io::Result<usize> {
+    let _scope = engine.debug_trace_scope();
+    let result = serve_scoped(engine, Scope::Project, reader, writer);
+    stkcraft_trace::function_result("mcp::serve_project", || {
+        serde_json::json!({"input":{"read_only":true,"project":true},
+            "output":{"responses":result.as_ref().ok()},"error":result.as_ref().err().map(|e|format!("{:?}",e.kind()))})
+    });
+    result
+}
+
+enum Scope {
+    Local(Access),
+    Project,
+}
+
+fn serve_scoped(engine: &mut Engine, scope: Scope, mut reader: impl BufRead, mut writer: impl Write) -> io::Result<usize> {
+    let read_only = !matches!(scope, Scope::Local(Access::ReadWrite));
+    let project = matches!(scope, Scope::Project);
+    let mut tools = mcp_tools(engine, read_only);
+    if project {
+        // A read-only local command can still access host data outside the
+        // selected revision. Discovery, inline execution and tasks all use
+        // this same filtered catalog, even after another initialize.
+        tools.retain(|tool| {
+            tool.get("name").and_then(Value::as_str).is_some_and(|id| {
+                stkcraft_engine::compute::PROJECT_QUERIES.contains(&id)
+                    || matches!(id, "knowledge.status" | "knowledge.list" | "knowledge.search" | "knowledge.skill" | "knowledge.system")
+            })
+        });
+    }
     let mut session = McpSession {
-        tools: mcp_tools(engine, read_only),
+        tools,
         version: MCP_LEGACY,
         #[cfg(not(target_arch = "wasm32"))]
         tasks: tasks::Registry::default(),
@@ -492,8 +535,8 @@ pub fn serve(engine: &mut Engine, access: Access, mut reader: impl BufRead, mut 
         }
         Ok(served)
     })();
-    stkcraft_trace::function_result("mcp::serve", || {
-        serde_json::json!({"input":{"read_only":read_only,"tools":session.tools.len()},
+    stkcraft_trace::function_result("mcp::serve_scoped", || {
+        serde_json::json!({"input":{"read_only":read_only,"project":project,"tools":session.tools.len()},
             "output":{"responses":served},"error":result.as_ref().err().map(|e|format!("{:?}",e.kind()))})
     });
     result
@@ -730,6 +773,63 @@ mod tests {
             "report.preview",
         ] {
             assert!(body.contains(id) && tools.iter().any(|tool| tool["name"] == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn project_pipe_restricts_discovery_inline_and_tasks_to_approved_tools() {
+        use serde_json::json;
+        let sink = Arc::new(Capture::default());
+        let _scope = stkcraft_trace::install(sink.clone());
+        let mut engine = Engine::new();
+        let mut input = String::new();
+        for version in ["2025-11-25", "2025-06-18"] {
+            let mut requests = vec![
+                json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":version}}),
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"knowledge.status","arguments":{}}}),
+            ];
+            for name in ["kernel.constants", "kernel.load", "kernel.pointing", "kernel.orientation", "object.subpoint", "scenario.new"] {
+                for task in [false, true] {
+                    let mut params = json!({"name":name,"arguments":{"body":399}});
+                    if task {
+                        params["task"] = json!({});
+                    }
+                    requests.push(json!({"jsonrpc":"2.0","id":requests.len(),"method":"tools/call","params":params}));
+                }
+            }
+            for request in requests {
+                input.push_str(&request.to_string());
+                input.push('\n');
+            }
+        }
+        let mut out = Vec::new();
+        assert_eq!(serve_project(&mut engine, input.as_bytes(), &mut out).unwrap(), 30);
+        let rows: Vec<Value> = std::str::from_utf8(&out).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+        for batch in rows.chunks_exact(15) {
+            let list = batch[1]["result"]["tools"].as_array().unwrap();
+            let mut expected = stkcraft_engine::compute::PROJECT_QUERIES.to_vec();
+            expected.extend(["knowledge.status", "knowledge.list", "knowledge.search", "knowledge.skill", "knowledge.system"]);
+            expected.sort_unstable();
+            let mut names = list.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>();
+            names.sort_unstable();
+            assert_eq!(names, expected);
+            assert!(list.iter().all(|t| t["annotations"]["readOnlyHint"] == true));
+            assert!(batch[2]["result"]["structuredContent"]["modules"].is_object());
+            for response in &batch[3..] {
+                assert_eq!(response["error"]["code"], -32602);
+                assert_eq!(response["error"]["message"], "unknown or unavailable tool");
+                assert!(response.get("result").is_none());
+            }
+        }
+        let mut full = [0u8; 0];
+        assert_eq!(serve_project(&mut engine, input.as_bytes(), &mut full[..]).unwrap_err().kind(), io::ErrorKind::WriteZero);
+        for function in ["mcp::serve_project", "mcp::serve_scoped"] {
+            let rows = records(&sink, function);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["input"]["project"], true);
+            assert_eq!(rows[0]["output"]["responses"], 30);
+            assert_eq!(rows[1]["error"], "WriteZero");
         }
     }
 

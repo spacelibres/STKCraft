@@ -4,6 +4,24 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.132] - 2026-12-29
+
+### Changes
+
+- P2ej · 2026-12-29 · H4 / I2 · 增加 stkcraft_mcp::serve_project，按工程已有查询清单和五项静态知识查询筛选只读工具。
+
+### Migration
+
+- P2ej · 工程宿主从通用只读入口切换到 serve_project。工程会话不可调用 kernel.constants、kernel.orientation 和 object.subpoint。普通本地会话保持不变。
+
+### Validation
+
+- P2ej · 复现通用只读通道多出三个工具。核对全部 17 个名称、直接调用、任务、协议重新协商与写入失败。
+
+### Limitations
+
+- P2ej · 授权和工程修订仍由宿主逐次核对。未新增科学模型、形式证明或 STK 实测。
+
 ## [0.1.131] - 2026-12-29
 
 ### Changes

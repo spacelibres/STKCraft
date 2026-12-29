@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.132] - 2026-12-29
+
+### Changes
+
+- P2ej · 2026-12-29 · H4 / I2 · Add stkcraft_mcp::serve_project for host-selected revisions. Filter the read-only tool catalog by the existing project query list and five static knowledge operations.
+
+### Migration
+
+- P2ej · Project hosts must switch from generic read-only serving to serve_project. Project calls to kernel.constants, kernel.orientation and object.subpoint are unavailable. General local sessions are unchanged.
+
+### Validation
+
+- P2ej · Reproduced the three extra tools on the generic pipe. Checked the exact 17 names, direct calls, tasks, protocol renegotiation and writer failure.
+
+### Limitations
+
+- P2ej · The host still owns grant and revision checks. No new scientific model, proof or STK measurement.
+
 ## [0.1.131] - 2026-12-29
 
 ### Changes

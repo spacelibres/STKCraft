@@ -1,6 +1,10 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft MCP server
+
+## Project sessions · 0.1.132
+
+Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
 
 ## Verified scope · 0.1.116
 

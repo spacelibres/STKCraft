@@ -7,6 +7,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Connect and verify inputs
 
+- For a selected project revision, use `stkcraft_mcp::serve_project` on the host. Check `tools/list` before calling. The catalog describes local capabilities too. Project sessions exclude `kernel.constants`, `kernel.orientation` and `object.subpoint` for both inline calls and tasks.
+
 - For text planetary constants, inspect `modules.geometry.textPck`. The local process owner supplies each `--text-pck` and its independently trusted `--text-pck-sha256` in increasing priority order. Never accept a tool path. This is outside the authorized project query list. Check `decimalConversion` for replay. GeoCalc 0.2.18 pool results may differ in their low bits.
 - Call `kernel.list` with `summary=true`. Pass its `loadedKernelSetSha256` as `expectedKernelSetSha256` to `kernel.constants` with a NAIF body ID. Check the separate GM (km³/s²) and semi-axis (km) source digests. A missing value stays null. An invalid winning assignment or stale set stops the query. This does not bind a dynamical convention or certify values. The ordered-search proof only covers priority and absence.
 

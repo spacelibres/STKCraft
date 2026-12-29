@@ -317,7 +317,7 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/en/mcp.md",
-    "summary": "Use `stkcraft-cli mcp` to reopen a local project, recompute a multitrack timeline and preview reports. This example selects a project at startup for a read-only session."
+    "summary": "Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.sea"
   },
   {
     "title": "STKCraft mission analysis design and acceptance criteria",
@@ -457,7 +457,7 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/mcp.md",
-    "summary": "使用 `stkcraft-cli mcp` 在本地重开工程、重算多轨时间轴和预览报告。只读会话示例采用启动时指定的工程。"
+    "summary": "选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。"
   },
   {
     "title": "STKCraft 任务分析系统设计与对标验收",
