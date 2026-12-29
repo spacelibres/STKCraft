@@ -108,6 +108,55 @@ fn bound_test_snapshot(bytes: Vec<u8>) -> stkcraft_ephem::spice::CkSnapshot<'sta
 }
 
 #[test]
+fn rounded_difference_cannot_hide_an_exact_tick_excess() {
+    let native = bound_test_snapshot(synthetic(false));
+    // The predecessor of 1/2 is 1/2 - 2^-54. Both upper bounds
+    // round to 4, and both subtractions round to 3.5 ticks.
+    for (request, exceeds) in [(0.5, false), (f64::from_bits(0.5_f64.to_bits() - 1), true)] {
+        let hit = native.pointing_in(request, 3.5, false, 1).unwrap().unwrap();
+        assert_eq!(hit.encoded_ticks, 4.);
+        assert_eq!(hit.tick_offset, 3.5);
+        assert_eq!(hit.delta_exceeds_tolerance, exceeds);
+    }
+}
+
+#[test]
+fn replay_preserves_the_original_domain_across_a_zero_budget_et_collision() {
+    let mut engine = stkcraft_engine::Engine::new();
+    let pin = engine.bind_pointing(bound_test_snapshot(synthetic(true))).unwrap();
+    let near = f64::from_bits(4_f64.to_bits() + 1);
+    let ask = json!({"expectedSourceSha256":pin,"encodedTicks":near,"requireRates":true,"outputFrame":17});
+    let miss = engine.execute("kernel.pointing", &ask).unwrap();
+    assert_eq!(miss["found"], false);
+    let et = json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.,"requireRates":true,"outputFrame":17});
+    let hit = engine.execute("kernel.pointing", &et).unwrap();
+    assert_eq!(hit["found"], true);
+    assert_eq!(miss["tickProjection"], json!({"etTdbSeconds":1025.,"roundTripTicks":4.,"ticksPreserved":false}));
+    assert!(hit.get("tickProjection").is_none());
+    for response in [miss, hit] {
+        let args = &response["replayParams"];
+        assert_eq!(args["expectedSourceSha256"], pin);
+        assert_eq!(args["outputFrame"], 17);
+        assert_eq!(args["requireRates"], true);
+        assert_eq!(args["toleranceTicks"], 0.);
+        if response["found"] == true {
+            assert_eq!(args["maxEtOffsetSeconds"], 0.);
+            assert_eq!(args["requestEtTdbSeconds"], 1025.);
+            assert!(args.get("encodedTicks").is_none());
+        } else {
+            assert_eq!(args["encodedTicks"], near);
+            assert!(args.get("maxEtOffsetSeconds").is_none());
+            assert!(args.get("requestEtTdbSeconds").is_none());
+        }
+        let wire: Value = serde_json::from_str(&args.to_string()).unwrap();
+        assert_eq!(engine.execute("kernel.pointing", &wire).unwrap(), response);
+        let mut other = stkcraft_engine::Engine::new();
+        other.bind_pointing(bound_test_snapshot(synthetic(false))).unwrap();
+        assert!(matches!(other.execute("kernel.pointing", &wire), Err(stkcraft_engine::EngineError::StaleAnalysis)));
+    }
+}
+
+#[test]
 fn epoch_queries_preserve_fractional_ticks_and_require_independent_limits() {
     let (ck, clock) = source(true);
     let args = [
@@ -149,11 +198,7 @@ fn epoch_queries_preserve_fractional_ticks_and_require_independent_limits() {
     let mut flags = args[..11].to_vec();
     flags[0] = "--read-only";
     let mut requests = vec![
-        call(
-            1,
-            "kernel.pointing",
-            json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.125,"toleranceTicks":0.5,"maxEtOffsetSeconds":0.125,"outputFrame":17,"requireRates":true}),
-        ),
+        call(1, "kernel.pointing", hit["replayParams"].clone()),
         call(2, "kernel.pointing", json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.125})),
         call(3, "kernel.pointing", json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.})),
         json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
@@ -227,6 +272,12 @@ fn epoch_limit_is_checked_before_and_after_selection_in_exact_units() {
     assert_eq!(accepted.pointing.unwrap().tick_offset, 0.);
     // Even on a miss, the gap must be detected before evaluating CK.
     assert!(gap.pointing_at_et(5., 0., 0., false, 1).is_err());
+    // At the last partition tick the rounded ET can invert just past
+    // the legal domain. A direct CK miss is still a valid response.
+    let edge = scenario("0 1024 0.1").pointing_at_ticks(64., 0., false, 1).unwrap();
+    assert_eq!(edge.pointing, None);
+    assert_eq!(edge.round_trip_ticks, None);
+    assert!(!edge.ticks_preserved);
     assert_eq!(gap.pointing_at_et(5., 0., 5., false, 1).unwrap().pointing, None);
     // Selected tick 8 crosses a change of rate at tick 7.
     let variable = scenario("0 0 1 7 7 2");
@@ -321,17 +372,14 @@ fn tolerance_uses_the_selected_tick_and_requested_axes() {
     assert_eq!(hit["outputFrame"], 17);
     assert!(hit["angularVelocityRadS"].is_array());
     assert_eq!(hit["deltaExceedsTolerance"], false);
+    assert_eq!(hit["tickProjection"], json!({"etTdbSeconds":1025.25,"roundTripTicks":5.,"ticksPreserved":true}));
     let pin = &hit["source"]["sha256"];
     let mut flags = args[..11].to_vec();
     flags[0] = "--read-only";
     let rows = invoke(
         &flags,
         &[
-            call(
-                1,
-                "kernel.pointing",
-                json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":1.,"outputFrame":17,"requireRates":true}),
-            ),
+            call(1, "kernel.pointing", hit["replayParams"].clone()),
             call(2, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":f64::from_bits(1_f64.to_bits()-1)})),
             call(3, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"outputFrame":22})),
             call(4, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":-1.})),
@@ -533,6 +581,7 @@ fn pointing_source_is_immutable_and_traced_independently_of_orbit_sources() {
         "ephem::Type1Clock::into_ck_snapshot",
         "ephem::CkSnapshot::pointing_in",
         "ephem::CkSnapshot::pointing_at_et",
+        "ephem::CkSnapshot::pointing_at_ticks",
         "engine::Engine::bind_pointing",
         "engine::cmd_kernel_pointing",
     ] {

@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.128] - 2026-12-29
+
+### Changes
+
+- P2ef · 2026-12-29 · T2 / G2 / F2 / H4 · Return source-bound CK replay arguments and a tick round-trip diagnostic. Reuse the positive common unit result in MathLib4 to detect tolerance excess hidden by rounded subtraction.
+
+### Migration
+
+- P2ef · Keep v2 pins, selection and project format. Add replayParams and a tick-only tickProjection. deltaExceedsTolerance now compares the exact distance of the two input ticks.
+
+### Validation
+
+- P2ef · Cover neighboring ticks projecting to the same ET, inverse partition overflow, stale sources and an excess of 2⁻⁵⁴ tick. Check original CLI arguments through read-only MCP.
+
+### Limitations
+
+- P2ef · Retain GeoCalc closed-window selection. Strict radius consumers must reject flagged hits. Replay requires binary64 precision and the original source. No whole-algorithm proof or STK measurement.
+
 ## [0.1.127] - 2026-12-29
 
 ### Changes

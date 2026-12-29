@@ -2,7 +2,7 @@
 
 # STKCraft 命令行（CLI）
 
-## 原生 CK 姿态 · 0.1.127
+## 原生 CK 姿态 · 0.1.128
 
 单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk SHA256:PATH`，TDB 不传。CK 上限 32 MiB，文本内核每份上限 1 MiB。文件只在主机本地选择。
 
@@ -10,7 +10,11 @@
 
 只有 ET 输入可用 `--max-et-offset-seconds` 或 `maxEtOffsetSeconds`，默认零秒。时钟回算和实际命中历元与原始请求的绝对偏差均须小于或等于上限。比较针对有限 binary64 数值的精确表示。`toleranceTicks` 仍单独决定搜索窗口。超限返回错误，不能自动放宽任一上限。
 
-`clockEtTdbSeconds` 表示 `encodedTicks` 的回算历元。`clockRoundTripSeconds` 和 `etOffsetSeconds` 分别表示回算历元和命中历元减请求历元的有符号秒差，回报值可能舍入。缺测时保留时钟结果，`etOffsetSeconds` 和 `etTdbSeconds` 为空。原计数请求保持 v2 摘要和返回格式。
+`clockEtTdbSeconds` 表示 `encodedTicks` 的回算历元。`clockRoundTripSeconds` 和 `etOffsetSeconds` 分别表示回算历元和命中历元减请求历元的有符号秒差，回报值可能舍入。缺测时保留时钟结果，`etOffsetSeconds` 和 `etTdbSeconds` 为空。v2 来源摘要保持不变。
+
+回放时，把 `replayParams` 原样作为 Rust 或 MCP 的 `kernel.pointing` 参数。保留 binary64 精度、来源摘要、坐标轴、角速度选项、容差和原始时间输入。ET 请求还保留偏差上限。来源不符时拒绝执行。回放参数不包含宿主路径，也不授予权限。
+
+计数请求即使缺测也会返回 `tickProjection`。其中的 `etTdbSeconds` 属于请求计数，顶层同名字段属于命中计数。`roundTripTicks` 是投影历元的连续反算结果，无法反算时为空。仅当逆算有效且数值等于原计数时，`ticksPreserved` 才为真。计数变化也可能命中同一条记录，不能据此推断覆盖范围。Rust 对应接口为 `CkSnapshot::pointing_at_ticks`。
 
 方向与角速度约定见 [CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) 和 [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html)。查询采用连续编码时钟。命中时返回[相对 J2000 的 TDB 秒](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html)、参考系分量到仪器系分量的旋转矩阵，按需返回参考系中的角速度，单位 rad/s。缺测返回 `found=false`。时钟、参考系或来源校验失败时返回错误。`kernel.orientation` 的仪器模式只适用于旧测试记录，三型角速度现返回空值。
 
@@ -18,7 +22,7 @@
 
 按计数请求时，精确回放必须保留原始连续计数。转成 binary64 历元再反算可能跨过姿态覆盖边界。即使 ET 限值为零，也无法恢复丢失的计数精度。
 
-`encodedTicks` 是请求计数。姿态和 ET 取自实际命中计数 `matchedTicks`。`tickOffset` 为命中减请求。`windowTicks` 是按 binary64 舍入两端的闭区间。若单独计算的差值绝对值超出半径，`deltaExceedsTolerance` 为真。需要严格差值限制时应拒绝被标记的结果。未命中时实际计数、偏移、边界标记、ET、矩阵和角速度均为空。旧版来源摘要须从 `kernel.list` 重新取得。
+`encodedTicks` 是请求计数。姿态和 ET 取自实际命中计数 `matchedTicks`。`tickOffset` 为命中减请求。`windowTicks` 是按 binary64 舍入两端的闭区间。若两计数的精确距离超出半径，即使显示的偏差刚好等于半径，`deltaExceedsTolerance` 为真。需要严格差值限制时应拒绝被标记的结果。未命中时实际计数、偏移、边界标记、ET、矩阵和角速度均为空。旧版来源摘要须从 `kernel.list` 重新取得。
 
 ## 本机计算能力 · 0.1.116
 

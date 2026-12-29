@@ -101,6 +101,15 @@ fn native_clock_corpus() {
                 // Compare the clock mapping against this independent specialization.
                 let et = 1000. + tick / 8.;
                 let converted = (et - 1000.) * 8.;
+                let projection = &result["tickProjection"];
+                assert_eq!(projection, &json!({"etTdbSeconds":et,"roundTripTicks":converted,"ticksPreserved":converted == tick}));
+                let replay = &result["replayParams"];
+                assert_eq!(
+                    replay,
+                    &json!({"expectedSourceSha256":source,"encodedTicks":tick,"requireRates":av,
+                    "toleranceTicks":tolerance,"outputFrame":output_frame})
+                );
+                assert_eq!(engine.execute("kernel.pointing", replay).unwrap().to_string(), result.to_string());
                 let mut query = json!({"expectedSourceSha256":source, "requestEtTdbSeconds":et, "toleranceTicks":tolerance,
                     "outputFrame":output_frame, "requireRates":av});
                 // Expanded budget only for the probe. Never used as product policy.
@@ -120,11 +129,18 @@ fn native_clock_corpus() {
                         .unwrap()
                 };
                 for (key, value) in expected.as_object().unwrap() {
-                    assert_eq!(&observation[key], value);
+                    if !matches!(key.as_str(), "tickProjection" | "replayParams") {
+                        assert_eq!(&observation[key], value);
+                    }
                 }
+                assert!(observation.get("tickProjection").is_none());
+                assert_eq!(observation["replayParams"], query);
                 let limit = observation["etOffsetSeconds"].as_f64().unwrap_or(0.).abs();
                 query["maxEtOffsetSeconds"] = json!(limit);
-                assert!(engine.execute("kernel.pointing", &query).is_ok());
+                let bounded = engine.execute("kernel.pointing", &query).unwrap();
+                let wire: Value = serde_json::from_str(&bounded["replayParams"].to_string()).unwrap();
+                assert_eq!(wire, query);
+                assert_eq!(engine.execute("kernel.pointing", &wire).unwrap().to_string(), bounded.to_string());
                 epoch_counts[0] += 1;
                 epoch_counts[1] += usize::from(converted != tick);
                 epoch_counts[2] += usize::from(result["found"] != observation["found"]);
@@ -153,6 +169,9 @@ fn native_clock_corpus() {
                         assert!((tick - tolerance..=tick + tolerance).contains(&matched));
                         assert_eq!(result["etTdbSeconds"].as_f64().unwrap().to_bits(), clock.tick_to_et(matched).unwrap().to_bits());
                         assert_eq!(result["tickOffset"].as_f64().unwrap().to_bits(), (matched - tick).to_bits());
+                        // Check Sterbenz's condition before using subtraction
+                        // as an independent exact reference on this corpus.
+                        assert!((0.5 * tick..=2. * tick).contains(&matched) || tick == 0. || matched == 0.);
                         assert_eq!(result["deltaExceedsTolerance"], (matched - tick).abs() > tolerance);
                         counts[4] += usize::from(matched != tick);
                         counts[5] += usize::from((matched - tick).abs() > tolerance);

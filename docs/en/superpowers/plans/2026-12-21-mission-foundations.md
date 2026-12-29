@@ -2226,3 +2226,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 2. Exercise a positive clock jump, a rate change, fractional ticks, absence of coverage and a shift of 1 + 2⁻⁵⁵ seconds that rounds to one second. Check every axiom list in MathLib4 0.1.8. The five additional results exclude decoding and full floating-point correctness.
 3. Replay the same MRO and JUICE data as P2cy. Compare all 10,871 forward and inverse values by bits. For Cassini use the two descriptor pairs and adjacent ET values, with and without rates at zero and one tick of tolerance. The 48 in-limit queries yield 46 hits and two misses. A one-step reduction of each positive measured limit rejects 32 queries. These limits are test inputs only.
 4. Compare the seven P2az timeline replays for the two host versions against the separately pinned archives. Preserve every original pin. Each new reply hash matches 0.1.126. Accept the additional geometric provenance only at the track access geometry path and only for the registered GeoCalc record. Keep duration, sequence, source checks, original ticks and MCP byte checks. Reject changed models and numeric results.
+
+### P2ef · T2 / G2 / F2 / H4 · Replay checks
+
+1. Reproduce a tick excess hidden by rounded subtraction and an ET collision of adjacent ticks before changing the host.
+2. Use the existing exact distance test. Keep the original time domain, source digest, frame, rates and both applicable limits. An unavailable inverse must preserve the native result.
+3. Replay the pinned CK4–6 queries in both domains, including misses. Verify read-only MCP from CLI output, the shared catalog, a separate Rust client and the private host pairing.

@@ -68,7 +68,7 @@ const MCP_TOOLS: [(&str, &str); 31] = [
     ),
     (
         "kernel.pointing",
-        "Use kernel.list pointingSource.sha256 as expectedSourceSha256. Choose encodedTicks or requestEtTdbSeconds (TDB seconds past J2000). Only ET accepts maxEtOffsetSeconds, default zero, for both clock and matched epoch. Check clockRoundTripSeconds and etOffsetSeconds. Defaults are toleranceTicks=0 and native axes. Check matchedTicks, tickOffset and deltaExceedsTolerance before using the returned epoch. outputFrame may request inertial axes. requireRates selects angular velocity in the output axes (rad/s).",
+        "Use kernel.list pointingSource.sha256 as expectedSourceSha256. Choose encodedTicks or requestEtTdbSeconds (TDB seconds past J2000). Only ET accepts maxEtOffsetSeconds, default zero, for both clock and matched epoch. Check clockRoundTripSeconds and etOffsetSeconds. Defaults are toleranceTicks=0 and native axes. Check matchedTicks and the exact deltaExceedsTolerance flag. For replay reuse replayParams unchanged. Inspect tickProjection.ticksPreserved before changing time inputs. outputFrame may request inertial axes. requireRates selects angular velocity in the output axes (rad/s).",
     ),
     (
         "kernel.orientation",
@@ -905,6 +905,12 @@ mod tests {
         assert_eq!(snapshot["pin"], "kernel.list.pointingSource.sha256");
         assert_eq!(snapshot["queryIn"], "CkSnapshot::pointing_in");
         assert_eq!(snapshot["boundaryFlag"], "deltaExceedsTolerance");
+        assert_eq!(snapshot["boundaryComparison"], "exactBinary64Difference");
+        assert_eq!(snapshot["replay"]["params"], "replayParams");
+        assert_eq!(snapshot["replay"]["tickQuery"], "CkSnapshot::pointing_at_ticks");
+        assert_eq!(snapshot["replay"]["sourcePinRequired"], true);
+        assert!(WORKFLOW_SKILL.contains("replayParams"));
+        assert!(WORKFLOW_SKILL.contains("tickProjection.ticksPreserved"));
         assert_eq!(snapshot["rateSearch"], "independent");
         assert_eq!(snapshot["outputFrame"]["inertialIds"], serde_json::json!([1, 21]));
         assert!(WORKFLOW_SKILL.contains("kernel.pointing"));

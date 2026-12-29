@@ -92,7 +92,11 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
         if tolerance < 0. || !tolerance.is_finite() {
             return Err(invalid_params("expected a nonnegative finite toleranceTicks"));
         }
-        let (tick, hit, epoch) = match (params.get("encodedTicks"), params.get("requestEtTdbSeconds")) {
+        // Reconstruct only validated arguments. Never echo arbitrary client
+        // fields or exchange an ET budget for a derived tick request.
+        let mut replay = json!({"expectedSourceSha256":source.identity["sha256"],"toleranceTicks":tolerance,
+            "outputFrame":output,"requireRates":rates});
+        let (tick, hit, timing) = match (params.get("encodedTicks"), params.get("requestEtTdbSeconds")) {
             (Some(_), None) => {
                 if params.get("maxEtOffsetSeconds").is_some() {
                     return Err(invalid_params("maxEtOffsetSeconds requires requestEtTdbSeconds"));
@@ -101,7 +105,14 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
                 if tick < 0. || !(tick + tolerance).is_finite() {
                     return Err(invalid_params("expected nonnegative encodedTicks with finite bounds"));
                 }
-                (tick, source.snapshot.pointing_in(tick, tolerance, rates, output)?, None)
+                let q = source.snapshot.pointing_at_ticks(tick, tolerance, rates, output)?;
+                replay["encodedTicks"] = json!(tick);
+                (
+                    tick,
+                    q.pointing,
+                    json!({"tickProjection":{"etTdbSeconds":q.clock_et_tdb_s,
+                    "roundTripTicks":q.round_trip_ticks,"ticksPreserved":q.ticks_preserved}}),
+                )
             }
             (None, Some(_)) => {
                 let et = required_number(params, &["requestEtTdbSeconds"])?;
@@ -110,7 +121,15 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
                     return Err(invalid_params("expected nonnegative maxEtOffsetSeconds"));
                 }
                 let q = source.snapshot.pointing_at_et(et, tolerance, limit, rates, output)?;
-                (q.encoded_ticks, q.pointing, Some(q))
+                replay["requestEtTdbSeconds"] = json!(q.request_et_tdb_s);
+                replay["maxEtOffsetSeconds"] = json!(q.max_et_offset_s);
+                (
+                    q.encoded_ticks,
+                    q.pointing,
+                    json!({"requestEtTdbSeconds":q.request_et_tdb_s,
+                    "clockEtTdbSeconds":q.clock_et_tdb_s,"clockRoundTripSeconds":q.clock_round_trip_s,
+                    "maxEtOffsetSeconds":q.max_et_offset_s,"etOffsetSeconds":q.et_offset_s}),
+                )
             }
             _ => return Err(invalid_params("supply exactly one of encodedTicks and requestEtTdbSeconds")),
         };
@@ -120,13 +139,9 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
             "requireRates":rates,"etTdbSeconds":hit.map(|p|p.et_tdb_s),
             "referenceToInstrument":hit.map(|p|p.reference_to_instrument),
             "angularVelocityRadS":hit.and_then(|p|p.angular_velocity_rad_s),
-            "angularVelocityFrame":"reference","certified":false});
-        if let Some(q) = epoch {
-            response["requestEtTdbSeconds"] = json!(q.request_et_tdb_s);
-            response["clockEtTdbSeconds"] = json!(q.clock_et_tdb_s);
-            response["clockRoundTripSeconds"] = json!(q.clock_round_trip_s);
-            response["maxEtOffsetSeconds"] = json!(q.max_et_offset_s);
-            response["etOffsetSeconds"] = json!(q.et_offset_s);
+            "angularVelocityFrame":"reference","certified":false,"replayParams":replay});
+        if let (Some(fields), Value::Object(timing)) = (response.as_object_mut(), timing) {
+            fields.extend(timing);
         }
         Ok(response)
     })();

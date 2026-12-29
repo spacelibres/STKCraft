@@ -126,7 +126,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ee",
+        "planRevision":"P2ef",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -179,6 +179,10 @@ pub fn catalog() -> Value {
           "packageSha256":releases::GEOMETRY_SHA256,"checkedQuaternions":true,"certified":false}});
     ck["snapshot"]["timeInputs"] = json!(["encodedTicks", "requestEtTdbSeconds"]);
     ck["snapshot"]["epochQuery"] = epoch_query;
+    ck["snapshot"]["boundaryComparison"] = json!("exactBinary64Difference");
+    ck["snapshot"]["replay"] = json!({"params":"replayParams","timeInput":"original","sourcePinRequired":true,
+        "tickQuery":"CkSnapshot::pointing_at_ticks","projection":"tickProjection","preserved":"ticksPreserved",
+        "inverse":"roundTripTicks","inverseUnavailable":null});
     let mut routes = json!({
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
