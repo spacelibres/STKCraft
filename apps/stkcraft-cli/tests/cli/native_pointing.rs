@@ -108,6 +108,30 @@ fn bound_test_snapshot(bytes: Vec<u8>) -> stkcraft_ephem::spice::CkSnapshot<'sta
 }
 
 #[test]
+fn replay_rejects_mismatched_results_and_never_relaxes_time_limits() {
+    let mut engine = stkcraft_engine::Engine::new();
+    let pin = engine.bind_pointing(bound_test_snapshot(synthetic(true))).unwrap();
+    for tick in [4., 6.] {
+        let args = json!({"expectedSourceSha256":pin,"encodedTicks":tick});
+        let original = engine.execute("kernel.pointing", &args).unwrap();
+        let mut replay = original["replayParams"].clone();
+        replay["expectedResultSha256"] = json!("0".repeat(64));
+        assert!(matches!(engine.execute("kernel.pointing", &replay), Err(stkcraft_engine::EngineError::StaleAnalysis)));
+        for invalid in [json!(null), json!(1), json!(""), json!("z".repeat(64))] {
+            replay["expectedResultSha256"] = invalid;
+            assert!(engine.execute("kernel.pointing", &replay).is_err());
+        }
+        let mut changed = original["replayParams"].clone();
+        changed["toleranceTicks"] = json!(0.25);
+        assert!(matches!(engine.execute("kernel.pointing", &changed), Err(stkcraft_engine::EngineError::StaleAnalysis)));
+    }
+    let et = json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.});
+    let mut replay = engine.execute("kernel.pointing", &et).unwrap()["replayParams"].clone();
+    replay["maxEtOffsetSeconds"] = json!(1.);
+    assert!(matches!(engine.execute("kernel.pointing", &replay), Err(stkcraft_engine::EngineError::StaleAnalysis)));
+}
+
+#[test]
 fn rounded_difference_cannot_hide_an_exact_tick_excess() {
     let native = bound_test_snapshot(synthetic(false));
     // The predecessor of 1/2 is 1/2 - 2^-54. Both upper bounds
@@ -372,6 +396,15 @@ fn tolerance_uses_the_selected_tick_and_requested_axes() {
     assert_eq!(hit["outputFrame"], 17);
     assert!(hit["angularVelocityRadS"].is_array());
     assert_eq!(hit["deltaExceedsTolerance"], false);
+    let mut guarded = args.to_vec();
+    guarded.extend(["--expected-result-sha256", hit["replayParams"]["expectedResultSha256"].as_str().unwrap()]);
+    let repeated = cli(&guarded);
+    assert!(repeated.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&repeated.stdout).unwrap(), hit);
+    guarded.pop();
+    let wrong = "0".repeat(64);
+    guarded.push(&wrong);
+    assert!(!cli(&guarded).status.success());
     assert_eq!(hit["tickProjection"], json!({"etTdbSeconds":1025.25,"roundTripTicks":5.,"ticksPreserved":true}));
     let pin = &hit["source"]["sha256"];
     let mut flags = args[..11].to_vec();
@@ -430,13 +463,18 @@ fn native_pointing_agrees_across_cli_and_mcp_and_refuses_rebinding() {
             call(9, "kernel.pointing", json!({"encodedTicks":4.})),
             call(10, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":65.})),
             call(11, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":8.})),
+            call(12, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":4.,"expectedResultSha256":"0".repeat(64)})),
         ],
     );
     let tools = rows[1]["result"]["tools"].as_array().unwrap();
     let tool = tools.iter().find(|v| v["name"] == "kernel.pointing").unwrap();
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     let properties = tool["inputSchema"]["properties"].as_object().unwrap();
-    assert_eq!(properties.len(), 7);
+    assert_eq!(properties.len(), 8);
+    assert_eq!(properties["expectedResultSha256"]["minLength"], 64);
+    assert_eq!(properties["expectedResultSha256"]["maxLength"], 64);
+    assert_eq!(rows[12]["result"]["structuredContent"]["class"], "stale_analysis");
+    assert!(rows[12]["result"]["structuredContent"].get("referenceToInstrument").is_none());
     assert_eq!(properties["requestEtTdbSeconds"]["type"], "number");
     assert_eq!(properties["maxEtOffsetSeconds"]["minimum"], 0.);
     assert_eq!(properties["outputFrame"]["type"], "integer");

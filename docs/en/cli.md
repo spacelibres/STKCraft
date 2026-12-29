@@ -2,7 +2,7 @@
 
 # STKCraft command line (CLI)
 
-## Native CK pointing · 0.1.128
+## Native CK pointing · 0.1.129
 
 Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`. Each selector uses the independent digest of that original file. TDT clocks also require `--clock-lsk SHA256:PATH`. Omit it for TDB. The limits are 32 MiB for CK and 1 MiB per text kernel. File selection is local to the host.
 
@@ -13,6 +13,8 @@ Only the ET input allows `--max-et-offset-seconds` or `maxEtOffsetSeconds`, defa
 Read `clockEtTdbSeconds` for the forward conversion of `encodedTicks`. `clockRoundTripSeconds` and `etOffsetSeconds` are signed differences from the requested ET, the first for the clock, the second for the hit. Reported differences can round. A miss retains clock results but has null `etOffsetSeconds` and `etTdbSeconds`. The v2 source pin is unchanged.
 
 For replay, send `replayParams` unchanged as the arguments of `kernel.pointing` through Rust or MCP. Keep all binary64 digits, the source digest, axes, rates, tolerance and original time input. An ET replay retains its offset budget. A different source is rejected. The parameters confer no access and contain no host paths.
+
+Always keep `expectedResultSha256` from `replayParams`. On the CLI repeat the same arguments with `--expected-result-sha256 HEX`. An initial query needs no result pin. The pin binds the normalized source, original time domain and limits, returned time mapping, selected tick, matrix, rate and missing values. It grants no access. A changed request or result returns `stale_analysis` without a new attitude. Stop on mismatch. Do not remove the digest or relax limits. The native GeoCalc 0.2.18 CK6 reader may retain a rounded clock rate after crossing a gap. A different query order can change angular velocity even with the same source and matched tick.
 
 A tick request also returns `tickProjection`, including on a miss. Its `etTdbSeconds` refers to the requested tick. The top-level `etTdbSeconds` belongs to the selected sample. `roundTripTicks` is the continuous inverse of the projection or null when unavailable. `ticksPreserved` requires an available inverse numerically equal to the original tick. A changed tick can still select the same sample. Never infer coverage from this diagnostic. In Rust use `CkSnapshot::pointing_at_ticks`.
 

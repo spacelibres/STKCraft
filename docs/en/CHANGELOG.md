@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.129] - 2026-12-29
+
+### Changes
+
+- P2eg · 2026-12-29 · T2 / G2 / F2 / H4 · Bind CK replay to the original result. After a gap traversal native CK6 can reuse a rounded clock rate. A source pin and time alone cannot reproduce every angular velocity.
+
+### Migration
+
+- P2eg · Preserve expectedResultSha256 inside replayParams. Initial queries need no result pin. A changed request or computed result returns stale_analysis. GeoCalc remains pinned at 0.2.18.
+
+### Validation
+
+- P2eg · Compare fresh readers in reverse order for both time inputs. Run pinned and unpinned queries in parallel sequences and compare each refusal with the actual observed difference.
+
+### Limitations
+
+- P2eg · The digest checks consistency and grants no access. Native reader semantics remain unchanged. Lost history cannot be recovered. No STK measurement or complete algorithm proof.
+
 ## [0.1.128] - 2026-12-29
 
 ### Changes

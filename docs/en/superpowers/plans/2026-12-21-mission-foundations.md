@@ -2232,3 +2232,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reproduce a tick excess hidden by rounded subtraction and an ET collision of adjacent ticks before changing the host.
 2. Use the existing exact distance test. Keep the original time domain, source digest, frame, rates and both applicable limits. An unavailable inverse must preserve the native result.
 3. Replay the pinned CK4–6 queries in both domains, including misses. Verify read-only MCP from CLI output, the shared catalog, a separate Rust client and the private host pairing.
+
+### P2eg · G2 / H4 · Replay integrity
+
+1. Reverse the two interleaved time domains per instrument on new readers. Preserve native rates and original reference files.
+2. Repeat with two fresh readers in lockstep. Compare every accepted output byte for byte and require stale_analysis for every observed change. Test missing results, malformed pins and changed limits.
+3. Recheck the private project allowlist, both web builds and the shared Skill. No new project or file access.

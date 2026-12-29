@@ -51,6 +51,7 @@ fn native_clock_corpus() {
         }
         let mut groups = BTreeMap::new();
         let mut counts = [0; 6];
+        let mut reverse_counts = [0; 2];
         let mut epoch_counts = [0usize; 5];
         let mut exact_change = false;
         for line in csv.lines().skip(1) {
@@ -63,6 +64,7 @@ fn native_clock_corpus() {
             let snapshot = clock.clone().into_ck_snapshot(bytes.clone(), binding).unwrap();
             let mut engine = stkcraft_engine::Engine::new();
             let source = engine.bind_pointing(snapshot).unwrap();
+            let mut history = Vec::new();
             let mut request = String::new();
             let mut wanted = Vec::new();
             for row in rows {
@@ -104,12 +106,16 @@ fn native_clock_corpus() {
                 let projection = &result["tickProjection"];
                 assert_eq!(projection, &json!({"etTdbSeconds":et,"roundTripTicks":converted,"ticksPreserved":converted == tick}));
                 let replay = &result["replayParams"];
+                let digest = replay["expectedResultSha256"].as_str().unwrap();
+                assert_eq!(digest.len(), 64);
+                assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
                 assert_eq!(
                     replay,
-                    &json!({"expectedSourceSha256":source,"encodedTicks":tick,"requireRates":av,
+                    &json!({"expectedSourceSha256":source,"expectedResultSha256":digest,"encodedTicks":tick,"requireRates":av,
                     "toleranceTicks":tolerance,"outputFrame":output_frame})
                 );
                 assert_eq!(engine.execute("kernel.pointing", replay).unwrap().to_string(), result.to_string());
+                history.push(result.clone());
                 let mut query = json!({"expectedSourceSha256":source, "requestEtTdbSeconds":et, "toleranceTicks":tolerance,
                     "outputFrame":output_frame, "requireRates":av});
                 // Expanded budget only for the probe. Never used as product policy.
@@ -134,13 +140,18 @@ fn native_clock_corpus() {
                     }
                 }
                 assert!(observation.get("tickProjection").is_none());
-                assert_eq!(observation["replayParams"], query);
+                let mut probe = observation["replayParams"].clone();
+                assert!(probe.as_object_mut().unwrap().remove("expectedResultSha256").unwrap().is_string());
+                assert_eq!(probe, query);
                 let limit = observation["etOffsetSeconds"].as_f64().unwrap_or(0.).abs();
                 query["maxEtOffsetSeconds"] = json!(limit);
                 let bounded = engine.execute("kernel.pointing", &query).unwrap();
                 let wire: Value = serde_json::from_str(&bounded["replayParams"].to_string()).unwrap();
+                query["expectedResultSha256"] = wire["expectedResultSha256"].clone();
                 assert_eq!(wire, query);
+                query.as_object_mut().unwrap().remove("expectedResultSha256");
                 assert_eq!(engine.execute("kernel.pointing", &wire).unwrap().to_string(), bounded.to_string());
+                history.push(bounded);
                 epoch_counts[0] += 1;
                 epoch_counts[1] += usize::from(converted != tick);
                 epoch_counts[2] += usize::from(result["found"] != observation["found"]);
@@ -188,7 +199,41 @@ fn native_clock_corpus() {
                     other => panic!("unreviewed state {other}"),
                 }
             }
+            // Native CK6 can reuse a rate rounded on a previous gap crossing.
+            // The ungated control and guarded reader see the same reverse order.
+            let fresh = || {
+                let mut other = stkcraft_engine::Engine::new();
+                assert_eq!(other.bind_pointing(clock.clone().into_ck_snapshot(bytes.clone(), binding).unwrap()).unwrap(), source);
+                other
+            };
+            let (mut control, mut guarded) = (fresh(), fresh());
+            for original in history.into_iter().rev() {
+                let args = &original["replayParams"];
+                let mut unpinned = args.clone();
+                unpinned.as_object_mut().unwrap().remove("expectedResultSha256").unwrap();
+                let current = control.execute("kernel.pointing", &unpinned).unwrap();
+                let retry = guarded.execute("kernel.pointing", args);
+                // Compare the wire bytes too. Numeric equality collapses signed zero.
+                let original_bytes = serde_json::to_vec(&original).unwrap();
+                if serde_json::to_vec(&current).unwrap() == original_bytes {
+                    assert_eq!(serde_json::to_vec(&retry.unwrap()).unwrap(), original_bytes);
+                    reverse_counts[0] += 1;
+                } else {
+                    assert_eq!(name, "ck6");
+                    assert_ne!(current["angularVelocityRadS"], original["angularVelocityRadS"]);
+                    for (key, v) in original.as_object().unwrap() {
+                        if !matches!(key.as_str(), "angularVelocityRadS" | "replayParams") {
+                            assert_eq!(current[key].to_string(), v.to_string());
+                        }
+                    }
+                    assert!(matches!(retry, Err(stkcraft_engine::EngineError::StaleAnalysis)));
+                    reverse_counts[1] += 1;
+                }
+            }
         }
+        println!("{name} reverse identical, stale: {reverse_counts:?}");
+        assert_eq!(reverse_counts[0] + reverse_counts[1], 2 * epoch_counts[0]);
+        assert_eq!(reverse_counts[1], if name == "ck6" { 384 } else { 0 });
         println!("{name} hits, misses, negative ticks, converted requests, shifted hits, rounded boundaries: {counts:?}");
         assert_eq!(counts, expected);
         // An epoch projection is lossy. Preserve the tick query for exact replay.

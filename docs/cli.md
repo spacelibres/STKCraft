@@ -2,7 +2,7 @@
 
 # STKCraft 命令行（CLI）
 
-## 原生 CK 姿态 · 0.1.128
+## 原生 CK 姿态 · 0.1.129
 
 单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk SHA256:PATH`，TDB 不传。CK 上限 32 MiB，文本内核每份上限 1 MiB。文件只在主机本地选择。
 
@@ -13,6 +13,8 @@
 `clockEtTdbSeconds` 表示 `encodedTicks` 的回算历元。`clockRoundTripSeconds` 和 `etOffsetSeconds` 分别表示回算历元和命中历元减请求历元的有符号秒差，回报值可能舍入。缺测时保留时钟结果，`etOffsetSeconds` 和 `etTdbSeconds` 为空。v2 来源摘要保持不变。
 
 回放时，把 `replayParams` 原样作为 Rust 或 MCP 的 `kernel.pointing` 参数。保留 binary64 精度、来源摘要、坐标轴、角速度选项、容差和原始时间输入。ET 请求还保留偏差上限。来源不符时拒绝执行。回放参数不包含宿主路径，也不授予权限。
+
+请保留 `replayParams` 中的 `expectedResultSha256`。CLI 重复原命令时附加 `--expected-result-sha256 HEX`。初次查询无须结果摘要。摘要绑定规范化的来源、原始时间输入和限值、时钟转换、命中计数、矩阵、角速度与缺测状态，不授予权限。请求或结果不一致时返回 `stale_analysis`，不返回新的姿态。遇到差异应停止回放，不得移除摘要或放宽限值。GeoCalc 0.2.18 的原生 CK6 读取器在跨缺口选段后可能保留舍入的时钟速率。即使来源和命中计数相同，查询顺序变化也可能改变角速度。
 
 计数请求即使缺测也会返回 `tickProjection`。其中的 `etTdbSeconds` 属于请求计数，顶层同名字段属于命中计数。`roundTripTicks` 是投影历元的连续反算结果，无法反算时为空。仅当逆算有效且数值等于原计数时，`ticksPreserved` 才为真。计数变化也可能命中同一条记录，不能据此推断覆盖范围。Rust 对应接口为 `CkSnapshot::pointing_at_ticks`。
 
