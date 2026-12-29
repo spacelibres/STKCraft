@@ -77,6 +77,7 @@ pub(super) fn verify(dir: &Path, pins: &Value) -> Result<Value> {
         // Reuse the proof gate, including current statements, scope, axioms and
         // interval model. Matching bytes alone cannot establish those bindings.
         ensure!(pins["formal"]["bundleSha256"] == formal::BUNDLE_SHA256, "unexpected formal pin");
+        ensure!(pins["formal"]["ckLayoutSha256"] == formal::CK_LAYOUT_SHA256, "unexpected CK layout pin");
         let name = "scoped-v1.json";
         let (scoped, pending) = crate::proofs::check(false, Some((&dir.join(name), formal::BUNDLE_SHA256)))
             .map_err(|_| anyhow::anyhow!("cannot verify formal bundle against this host"))?;

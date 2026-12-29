@@ -173,7 +173,10 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
         }
         let local = (g.local_elevations > 0).then(stkcraft_mathlib::formulas::access::horizontal_contract);
         let line = (g.line_of_sight > 0).then(line_of_sight_contract);
+        // A rounded half-chord angle need not reproduce an inclusive cone edge.
+        let cone = (g.conic > 0).then(stkcraft_mathlib::formulas::sensor::cone_contract);
         (geometry.get("localHorizontal") == local.as_ref()
+            && geometry.get("coneModel") == cone.as_ref()
             && geometry.get("lineOfSight") == line.as_ref()
             && geometry.get("formulas")? == &probe_formulas(geometry)?)
             .then_some(g)

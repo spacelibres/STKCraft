@@ -535,6 +535,13 @@ pub(crate) fn geometry_comments(context: &Value) -> String {
     let mut text = String::new();
     for phase in ["access", "aer"] {
         let Some(rows) = context.get(phase).and_then(|v| v.pointer("/geometry/formulas")).and_then(Value::as_array) else { continue };
+        if context.get(phase).and_then(|x| x.pointer("/geometry/coneModel")).is_some_and(|v| *v == stkcraft_modules::cone_contract()) {
+            text.push_str(&format!(
+                "# coneModel={} packageSha256={} phase={phase}\n",
+                stkcraft_modules::CONE_MODEL,
+                stkcraft_modules::releases::GEOMETRY_SHA256
+            ));
+        }
         if context.get(phase).and_then(|x| x.pointer("/geometry/localHorizontal")).is_some_and(|v| *v == stkcraft_modules::horizontal::contract()) {
             text.push_str(&format!(
                 "# localHorizontal={} packageSha256={} phase={phase}\n",
@@ -576,7 +583,7 @@ pub(crate) fn geometry_comments(context: &Value) -> String {
     }
     stkcraft_trace::function_result("engine::geometry_comments", || {
         json!({"input":{"access":context.get("access").is_some(),"aer":context.get("aer").is_some()},
-            "output":{"bytes":text.len(),"formulas":text.lines().filter(|line|line.starts_with("# formula=")).count(),"timing":timing.is_some()}})
+            "output":{"bytes":text.len(),"cone_model":context.pointer("/access/geometry/coneModel/id").is_some(),"formulas":text.lines().filter(|line|line.starts_with("# formula=")).count(),"timing":timing.is_some()}})
     });
     text
 }
@@ -638,6 +645,9 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
         if g.local_elevations > 0 {
             geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
         }
+        if g.conic > 0 {
+            geometry["coneModel"] = stkcraft_modules::cone_contract();
+        }
         if g.line_of_sight > 0 {
             geometry["lineOfSight"] = stkcraft_modules::access::line_of_sight_contract();
         }
@@ -686,7 +696,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             "input":{"start_minutes":request.start_minutes,"stop_minutes":request.stop_minutes,"time_scale":"TAI","frame":"ecef",
                 "constraints":request.constraints.len(),"from_axes_model":result.as_ref().ok().and_then(|v|v.pointer("/access/from/axesModel")),"events":solution.events.len(),"windows":solution.windows.len()},
             "output":result.as_ref().ok().map(|v|json!({"from_id":v.pointer("/sources/0/objectId"),"to_id":v.pointer("/sources/1/objectId"),
-                "direction_model":v.pointer("/access/geometry/localHorizontal/id"),"mode":v.pointer("/access/search/mode"),"algorithm":v.pointer("/access/search/algorithm"),"crossings":v.pointer("/access/timing/crossings"),"max_radius_ns":v.pointer("/access/timing/maxRadiusNs"),"formulas":v.pointer("/access/geometry/formulas").and_then(Value::as_array).map(Vec::len),"elevation_subdivisions":solution.elevation_subdivisions,"max_probe_gap_s":solution.max_probe_gap_s,"evaluations":solution.evaluations})),
+                "cone_model":v.pointer("/access/geometry/coneModel/id"),"direction_model":v.pointer("/access/geometry/localHorizontal/id"),"mode":v.pointer("/access/search/mode"),"algorithm":v.pointer("/access/search/algorithm"),"crossings":v.pointer("/access/timing/crossings"),"max_radius_ns":v.pointer("/access/timing/maxRadiusNs"),"formulas":v.pointer("/access/geometry/formulas").and_then(Value::as_array).map(Vec::len),"elevation_subdivisions":solution.elevation_subdivisions,"max_probe_gap_s":solution.max_probe_gap_s,"evaluations":solution.evaluations})),
             "error":result.as_ref().err().map(error_class)
         })
     });

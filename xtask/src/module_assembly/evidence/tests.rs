@@ -36,6 +36,9 @@ fn offline_provider_review_is_all_or_nothing() -> Result<()> {
     fs::write(&bundle, stkcraft_mathlib4::SCOPED_V1_JSON)?;
     paths.push(bundle);
     let review = verify(&dir, &pins)?;
+    let mut stale = pins.clone();
+    stale["formal"]["ckLayoutSha256"] = formal::BUNDLE_SHA256.into();
+    assert!(verify(&dir, &stale).is_err());
     assert_eq!(review["verifiedFiles"].as_array().context("files")?.len(), 8);
     assert_eq!(review["onlineServicesChecked"], false);
     assert_eq!(review["leanExecuted"], false);

@@ -295,7 +295,22 @@ fn access_replay_requires_the_exact_probed_formulas_after_rehash() {
     assert!(g["conicTests"].as_u64().unwrap() > 0);
     assert!(g["formulas"].as_array().unwrap().iter().any(|r| r["id"] == "sensor.fov.conic"));
     assert!(intervals::evidence(&solved, &revision).is_some());
-    for case in 0..10 {
+    assert_eq!(g["coneModel"], stkcraft_modules::cone_contract());
+    assert_eq!(g["coneModel"]["certified"], false);
+    assert_eq!(g["coneModel"]["call"], "separation.unit_direction");
+    assert_eq!(g["coneModel"]["angle"], "atan2");
+    assert_eq!(g["coneModel"], e.execute("knowledge.status", &Value::Null).unwrap()["modules"]["geometry"]["coneModel"]);
+    assert!(crate::commands::geometry_comments(&solved["stateContext"]).contains("# coneModel=unit-atan2-inclusive-v1 "));
+    let mut plain_q = q.clone();
+    plain_q["from"] = json!("GS");
+    let mut plain = e.execute("access.compute", &plain_q).unwrap();
+    assert!(plain.pointer("/stateContext/access/geometry/coneModel").is_none());
+    assert!(intervals::evidence(&plain, &revision).is_some());
+    let ctx = &mut plain["stateContext"];
+    ctx["access"]["geometry"]["coneModel"] = g["coneModel"].clone();
+    ctx["access"]["contextSha256"] = json!(access_digest(ctx).unwrap());
+    assert!(intervals::evidence(&plain, &revision).is_none());
+    for case in 0..12 {
         let mut wrong = solved.clone();
         let ctx = &mut wrong["stateContext"];
         let geo = &mut ctx["access"]["geometry"];
@@ -310,7 +325,11 @@ fn access_replay_requires_the_exact_probed_formulas_after_rehash() {
             6 => geo["lineOfSightTests"] = json!(-1),
             7 => geo["coincidentProbes"] = Value::Null,
             8 => geo["algorithmStatus"] = json!("proved"),
-            _ => geo["scope"] = json!("allGeometry"),
+            9 => geo["scope"] = json!("allGeometry"),
+            10 => {
+                geo.as_object_mut().unwrap().remove("coneModel");
+            }
+            _ => geo["coneModel"]["angle"] = json!("acos"),
         }
         ctx["access"]["contextSha256"] = json!(access_digest(ctx).unwrap());
         assert!(intervals::evidence(&wrong, &revision).is_none(), "case {case}");
@@ -663,6 +682,7 @@ fn mission_pair_budget_and_debug_contracts_are_enforced() {
     assert!(evidence::timing_metadata(1, 0, Some(0)).is_none());
     assert!(evidence::timing_metadata(usize::MAX, 0, None).is_none());
     assert!(evidence::formula_reference("SECRET-FORMULA").is_none());
+    let cone = stkcraft_modules::cone_contract();
     assert_eq!(evidence::timing_metadata(0, 0, None).unwrap()["algorithmStatus"], "notEvaluated");
     let partial = evidence::timing_metadata(1, 1, Some(10)).unwrap();
     assert_eq!(partial["clips"], 1);
@@ -718,6 +738,7 @@ fn mission_pair_budget_and_debug_contracts_are_enforced() {
         }
     }
     assert!(!serde_json::to_string(&*records).unwrap().contains("SECRET-FORMULA"));
+    assert!(records.iter().any(|v| v["function"] == "modules::cone_contract" && v["error"] == false && v["output"] == cone));
     for name in [
         "engine::cmd_access_compute",
         "engine::access_constraints",

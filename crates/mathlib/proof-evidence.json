@@ -7,7 +7,7 @@
     "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "80cb3f66fbce6d41a95ed4c66f5d037218cf359fb566a288c13a6b3a5a9b3b9a",
+    "inputsSha256": "4c1540fd1cc4e324caf0c0b5c9488bc9b8f64d94cda046102c7e15b6c84bf364",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -22,7 +22,7 @@
     "remaining": "Existence and convergence of the finite iteration, floating-point rounding and azimuth at a pole.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "917a7acf8be2895d50cdcefcedd182e1d46243df0620d1cc829bbfc2e8d73b7c",
+    "inputsSha256": "805d756cb751311c594156b1cd4a631faa1c8168ab7346d34a285a5cbf4d05db",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -37,7 +37,7 @@
     "remaining": "Forward trigonometry and floating-point rounding. Inversion has a separate record.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "3c3ab7233c9ce031813315be28cdb85fd84c92d0bcc38dc58745302beb3be489",
+    "inputsSha256": "e826b882557c3167682c16ecd1cfc0bdad3cc963ff749c6def88d17e5ece3384",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -52,7 +52,7 @@
     "remaining": "Positive axis selection, geodetic trigonometry, rotation, provider implementation and binary64 arithmetic.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "72521f2e52636c88bd7db2b1730a59a8ec0684c50c95aebaee149b14584585df",
+    "inputsSha256": "dac0edbdba934f584b94ee5d52ab4affa6c68a17638c91d9765adf1d4677984d",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -82,7 +82,7 @@
     "remaining": "Off-diagonal recovery, input validation, sign at half turns, provider implementation, normalization and binary64 arithmetic.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "e1ea2235d95fc32f15e02a6653a837f478cb9575baf3a7754a5f0b61ad1d8c71",
+    "inputsSha256": "f4ab0afa2457d6689e2a76bdfbb7dca2ff6a01c9b40bfe75ea72404487443883",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -247,7 +247,7 @@
     "remaining": "Inverse atan2 conventions and zenith handling, local-axis construction and numerical error.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "fc8462502a4cc56152d26e8658301601ea70adbedc729da788f0b48a4ad0b778",
+    "inputsSha256": "8aaeeea696d66ccb6d24f801e992510dc08cffbdd9a2fbd21b9d3171646b6137",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -262,7 +262,7 @@
     "remaining": "Elevation derivative, singularity threshold, frame motion and numerical error.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "65b3be6ccf0d127a020bd092ca0dc3b417a46ef6f7f16b5655b4d500b7bc9ea1",
+    "inputsSha256": "a76fff4a506eec2978ebecc1de8615dab0e6e4c8e8361745ba4dbf775c120521",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -337,7 +337,7 @@
     "remaining": "Normalization, binary64 branch decisions, angular rounding, aperture comparison and pointing.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "2fbfe1a3322c675965cb9c45120517eae5544e73771c1151b16324ef13695a6d",
+    "inputsSha256": "456f0881d1281bc2c328a59da640f8f9c9776c261270368ff7c2d92d47e6b5c7",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -352,7 +352,7 @@
     "remaining": "Conversion from atan2 to a slope, rear hemisphere and wide-angle conventions.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "9bc036c9ea73ea612c4e4315d66a07e3491fa709490db7221ab1471e0c0e9ff5",
+    "inputsSha256": "ee11283aaebec01837cc5e74cd44d0b0299aca91f5ad67d28e0a5a892e3e6bda",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -367,7 +367,7 @@
     "remaining": "Degenerate cases, normalization, handedness and frame and pointing composition.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "25f5e263bbe96784e7f5e80734945bd8d9fe5b7fb502eebef1b370c56f50b977",
+    "inputsSha256": "494518d2210f7de675d9b6883028f8a2c14593d4010dcf78a98aea72fffebc3b",
     "axioms": [
       "propext",
       "Classical.choice",

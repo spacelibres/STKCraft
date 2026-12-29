@@ -7,7 +7,7 @@ use stkcraft_ephem::{
 };
 use stkcraft_frames::{EarthRotation, Frame, FrameError};
 use stkcraft_math::{Vec3, WGS84_A_KM};
-use stkcraft_modules::{geometry::separation, propagation::lunisolar as model};
+use stkcraft_modules::{geometry::checked_separation, propagation::lunisolar as model};
 use stkcraft_time::Epoch;
 
 /// Fraction of a uniform solar disc visible behind a spherical Earth.
@@ -25,10 +25,8 @@ fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
         }
         let a = (model::SUN_RADIUS_KM / d).asin();
         let b = (WGS84_A_KM / r).asin();
-        let c = separation([-p.x, -p.y, -p.z], [toward.x, toward.y, toward.z]);
-        if !c.is_finite() {
-            return Err(AstroError::Propagation("invalid angular separation"));
-        }
+        let c =
+            checked_separation([-p.x, -p.y, -p.z], [toward.x, toward.y, toward.z]).ok_or(AstroError::Propagation("invalid angular separation"))?;
         if c >= a + b {
             return Ok(1.);
         }
@@ -48,7 +46,7 @@ fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
     })();
     stkcraft_trace::function_result("astro::lunisolar::sunlight", || {
         stkcraft_trace::json!({
-            "input":{"teme_km":[p.x,p.y,p.z],"sun_teme_km":[sun.x,sun.y,sun.z],"model":model::ID},
+            "input":{"teme_km":[p.x,p.y,p.z],"sun_teme_km":[sun.x,sun.y,sun.z],"model":model::ID,"geometry_source":stkcraft_modules::releases::GEOMETRY_REVISION},
             "output":{"visible_fraction":result.as_ref().ok()},"error":result.is_err()
         })
     });

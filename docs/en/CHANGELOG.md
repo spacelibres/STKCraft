@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.123] - 2026-12-29
+
+### Changes
+
+- P2ea · 2026-12-29 · G2 / F2 / H4. Share CK snapshot evaluation and direction geometry through GeoCalc 0.2.18. Audit seven independent MathLib4 0.1.5 integer theorems. MCP and Skill distinguish descriptor coverage, actual pointing and proof scope.
+
+### Migration
+
+- P2ea · Refresh the proof and geometry inputs for offline review. Recompute conic and lunisolar records using the pinned package and the v2 sunlight model. Keep original projects. The 48-claim bundle and file format stay unchanged.
+
+### Validation
+
+- P2ea · Reproduced the big-endian rejection and missing CK proof metadata. Compared 184 descriptors, 1,104 encoded-tick queries and 24 Cassini endpoint probes from an external Rust consumer. Replayed 14 access tests and audited the Lean 4.7.0 axiom output.
+
+### Limitations
+
+- P2ea · Native pointing requires a verified image up to 32 MiB, exact ticks and matching frame. The integer proofs exclude binary decoding, Rust correspondence and pointing accuracy. GeoCalc SCI-025 remains open for repair. STK parity is unmeasured.
+
 ## [0.1.122] - 2026-12-29
 
 ### Changes

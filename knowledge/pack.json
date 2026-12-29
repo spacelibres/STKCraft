@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "knowledgeVersion": 127,
+  "knowledgeVersion": 128,
   "generatedAt": "2026-11-08T00:00:00Z",
   "generator": {
     "name": "stkcraft-knowledge",
-    "version": "0.1.122"
+    "version": "0.1.123"
   },
-  "appVersion": "0.1.122",
+  "appVersion": "0.1.123",
   "apiVersion": 1,
   "compatible": {
-    "minAppVersion": "0.1.122",
+    "minAppVersion": "0.1.123",
     "maxApiVersion": 1
   },
   "sources": {
     "commands": "4bcf068c8bd15c58eb2b01657588e92c016df675f3be8fdfaac68b4bcc2bb795",
     "objects": "174eaf6d880bd539b2d946f67046fa5c62f69e3af675ff40095f194c3ecb9585",
     "skills": "82188130a72cf82cb8bdc6bd86b2dedef0a6ec1266bca64f6a7aa585eeacda72",
-    "formulas": "4c32690de20681d40f0ea50654d7c50c1e4dfa27487164a817e365aea5dcf19d",
+    "formulas": "9c1534f3eac32c2024c9e2b0eeb62ff584d621dfd207c3b4c6e9353423a1ba3f",
     "docs": "b70cbf7179ef41344929822080c38121ab6de931de031580e98b3bb6cbd659fa"
   },
   "counts": {

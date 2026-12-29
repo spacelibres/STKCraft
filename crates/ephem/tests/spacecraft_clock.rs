@@ -168,7 +168,25 @@ fn replay_geocalc_descriptors_with_selected_clock() {
     assert!(clock.ck_descriptor_times(file(), CkBinding { instrument: -999999, ..binding }).is_err());
     let big = std::fs::File::open(dir.join("ck4_big.bc")).unwrap();
     let swapped = CkBinding { ck_sha256: pin("dc34b974397eb03be1be31bb3b1c70c0e25993b437aab96b9b88928b80077127"), ..binding };
-    assert!(matches!(clock.ck_descriptor_times(big, swapped), Err(SpiceError::Unsupported(_))));
+    let big_records = clock.ck_descriptor_times(big, swapped).unwrap();
+    let little_image = clock.ck_snapshot(std::fs::read(dir.join("ck4.bc")).unwrap(), binding).unwrap();
+    let big_image = clock.ck_snapshot(std::fs::read(dir.join("ck4_big.bc")).unwrap(), swapped).unwrap();
+    assert_eq!(big_image.descriptors(), big_records);
+    let little_records = clock.ck_descriptor_times(file(), binding).unwrap();
+    assert_eq!(big_records.len(), little_records.len());
+    for (big, mut little) in big_records.into_iter().zip(little_records) {
+        little.binding = swapped;
+        assert_eq!(big, little);
+        for tick in little.encoded_ticks {
+            for rates in [false, true] {
+                let mut first = little_image.pointing(tick, rates).unwrap();
+                if let Some(p) = &mut first {
+                    p.binding = swapped;
+                }
+                assert_eq!(first, big_image.pointing(tick, rates).unwrap());
+            }
+        }
+    }
 }
 
 #[test]

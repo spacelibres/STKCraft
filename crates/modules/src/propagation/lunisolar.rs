@@ -1,6 +1,6 @@
 //! Fixed source contract for Earth-orbit HPOP perturbations.
 //! SHA-256 values name external inputs. No kernel bytes are distributed here.
-pub const ID: &str = "hpop.de440s.tt.dualCone.v1";
+pub const ID: &str = "hpop.de440s.tt.dualCone.v2";
 pub const SPK_SHA256: &str = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2";
 pub const LSK_SHA256: &str = "678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b";
 pub const GM_SHA256: &str = "924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140";

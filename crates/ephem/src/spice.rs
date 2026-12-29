@@ -24,7 +24,7 @@ use thiserror::Error;
 const MAX_TABLE_ENTRIES: usize = 2_000_000;
 
 /// Shared cap on in-memory DAF snapshots loaded by the host and the path APIs.
-pub const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
+pub use stkcraft_modules::MAX_BINARY_KERNEL_MEMORY_BYTES;
 
 #[derive(Debug, Error)]
 pub enum SpiceError {
@@ -736,7 +736,7 @@ fn normalize_quaternion(mut quaternion: [f64; 4]) -> Result<[f64; 4], SpiceError
 // ---------- spacecraft clock (SCLK) ----------
 
 mod clock;
-pub use clock::{CkBinding, CkDescriptorTime, ClockSource, ClockText, Type1Clock};
+pub use clock::{CkBinding, CkDescriptorTime, CkPointing, CkSnapshot, ClockSource, ClockText, Type1Clock};
 
 mod legacy_clock;
 pub use legacy_clock::{Sclk, SclkPartition};
@@ -1635,14 +1635,114 @@ mod tests {
         bytes
     }
 
-    #[test]
-    fn native_ck_descriptor_times_keep_ticks_separate_from_fixture_et() {
-        use std::io::Write;
-        // Synthetic segment descriptors only. No fictitious pointing is evaluated.
+    fn sample_ck_clock() -> Type1Clock {
         let text = b"KPL/SCLK\n\\begindata\nSCLK_DATA_TYPE_9=1\nSCLK01_TIME_SYSTEM_9=1\nSCLK01_N_FIELDS_9=1\n\
             SCLK01_MODULI_9=(100)\nSCLK01_OFFSETS_9=(0)\nSCLK01_OUTPUT_DELIM_9=2\nSCLK_PARTITION_START_9=(0)\n\
             SCLK_PARTITION_END_9=(64)\nSCLK01_COEFFICIENTS_9=(0 1024 0.25)\n\\begintext\n";
-        let clock = Type1Clock::load(-9, ClockText { bytes: text, sha256: Sha256::digest(text).into() }, None).unwrap();
+        Type1Clock::load(-9, ClockText { bytes: text, sha256: Sha256::digest(text).into() }, None).unwrap()
+    }
+
+    #[test]
+    fn verified_ck_snapshots_separate_gaps_rates_and_query_errors() {
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::{Sink, Value};
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let capture = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(capture.clone());
+        let clock = sample_ck_clock();
+        let native = |av, data: &[f64], end| {
+            let mut image = build_daf(b"DAF/CK  ", 6, &[-901, 1, 1, av], data, 4., end);
+            image[88..96].copy_from_slice(b"LTL-IEEE");
+            image
+        };
+        let bind = |bytes: &[u8]| CkBinding { spacecraft_id: -9, instrument: -901, frame: 1, ck_sha256: Sha256::digest(bytes).into() };
+        // Synthetic discrete samples at two times, with a gap inside the descriptor.
+        let bytes = native(0, &[1., 0., 0., 0., 0., 1., 0., 0., 4., 8., 2.], 8.);
+        let binding = bind(&bytes);
+        let image = clock.ck_snapshot(bytes.clone(), binding).unwrap();
+        assert_eq!(image.descriptors()[0].et_tdb_s, [1025., 1026.]);
+        let first = image.pointing(4., false).unwrap().unwrap();
+        assert_eq!((first.binding, first.clock), (binding, clock.source()));
+        assert_eq!(first.et_tdb_s, 1025.);
+        assert_eq!(first.reference_to_instrument, [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
+        assert_eq!(first.angular_velocity_rad_s, None);
+        assert!(image.pointing(4., true).unwrap().is_none());
+        assert!(image.pointing(4_f64.next_up(), false).unwrap().is_none());
+        assert!(image.pointing(6., false).unwrap().is_none());
+        assert!(image.pointing(f64::NAN, false).is_err());
+        assert!(image.pointing(65., false).is_err());
+        for other in [
+            CkBinding { ck_sha256: [0; 32], ..binding },
+            CkBinding { spacecraft_id: -10, ..binding },
+            CkBinding { instrument: -902, ..binding },
+            CkBinding { frame: 2, ..binding },
+        ] {
+            assert!(clock.ck_snapshot(bytes.clone(), other).is_err());
+        }
+        let bad = native(0, &[1., 0., 0., 0., 4., 1.], 65.);
+        assert!(clock.ck_snapshot(bad.clone(), bind(&bad)).is_err());
+        let bad = native(0, &[1., 0., 0., 0., 4., f64::MAX], 4.);
+        let corrupted = clock.ck_snapshot(bad.clone(), bind(&bad)).unwrap();
+        assert!(matches!(corrupted.pointing(4., false), Err(SpiceError::Malformed(_))));
+        let av = native(1, &[1., 0., 0., 0., 0.5, -0.25, 0., 4., 1.], 4.);
+        let rates = clock.ck_snapshot(av.clone(), bind(&av)).unwrap();
+        let hit = rates.pointing(4., true).unwrap().unwrap();
+        assert_eq!(hit.angular_velocity_rad_s, Some([0.5, -0.25, 0.]));
+        assert_eq!(rates.pointing(4., false).unwrap().unwrap().angular_velocity_rad_s, None);
+        // Add a later descriptor for the same instrument in a different frame.
+        let mut mixed = bytes;
+        put_f64(&mut mixed, RECORD_BYTES + 16, 2.);
+        mixed.copy_within(RECORD_BYTES + 24..RECORD_BYTES + 64, RECORD_BYTES + 64);
+        put_i32(&mut mixed, RECORD_BYTES + 84, 2);
+        let selected = clock.ck_snapshot(mixed.clone(), bind(&mixed)).unwrap();
+        assert!(matches!(selected.pointing(4., false), Err(SpiceError::Unsupported(_))));
+        drop(guard);
+        let records = capture.0.lock().unwrap();
+        for name in ["ephem::Type1Clock::ck_snapshot", "ephem::Type1Clock::descriptor_time", "ephem::CkSnapshot::pointing"] {
+            for failed in [false, true] {
+                assert!(records.iter().any(|r| r["function"] == name && r["error"] == failed), "{name} error={failed}");
+            }
+        }
+        assert!(records.iter().any(|r| r["function"] == "ephem::CkSnapshot::descriptors" && r["output"]["segments"] == 1));
+        assert!(records.iter().any(|r| r["function"] == "ephem::CkSnapshot::pointing"
+            && r["input"]["frame"] == 1
+            && r["output"]["pointing"]["et_tdb_j2000_s"] == 1025.
+            && r["output"]["pointing"]["angular_velocity_rad_s"][1] == -0.25));
+        assert!(records.iter().any(|r| r["function"] == "ephem::CkSnapshot::pointing" && r["output"]["found"] == false && r["error"] == false));
+    }
+
+    #[test]
+    fn ck_snapshot_limit_does_not_shrink_verified_file_access() {
+        use std::io::Write;
+        let clock = sample_ck_clock();
+        let mut bytes = build_daf(b"DAF/CK  ", 6, &[-901, 1, 1, 0], &[1., 0., 0., 0., 4., 1.], 4., 4.);
+        bytes[88..96].copy_from_slice(b"LTL-IEEE");
+        bytes.resize(MAX_BINARY_KERNEL_MEMORY_BYTES as usize + RECORD_BYTES, 0);
+        let binding = CkBinding { spacecraft_id: -9, instrument: -901, frame: 1, ck_sha256: Sha256::digest(&bytes).into() };
+        let path = std::env::temp_dir().join(format!("stkcraft-ck-stream-{}.bc", std::process::id()));
+        let mut f = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        f.write_all(&bytes).unwrap();
+        assert!(matches!(clock.ck_snapshot(bytes, binding), Err(SpiceError::Unsupported(_))));
+        let result = clock.ck_descriptor_times(f, binding);
+        std::fs::remove_file(path).unwrap();
+        let records = result.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].et_tdb_s, [1025., 1025.]);
+    }
+
+    #[test]
+    fn native_ck_descriptor_times_keep_ticks_separate_from_fixture_et() {
+        use std::io::Write;
+        let clock = sample_ck_clock();
         let path = std::env::temp_dir().join(format!("stkcraft-ck-descriptor-{}.bc", std::process::id()));
         let read = |start, stop, flag| {
             let mut bytes = build_daf(b"DAF/CK  ", 6, &[-901, 1, 3, flag], &[0.0], start, stop);

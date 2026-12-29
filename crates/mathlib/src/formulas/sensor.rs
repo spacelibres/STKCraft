@@ -3,6 +3,7 @@
 use crate::registry::{Domain, FormulaSpec, Source, SourceKind};
 
 use super::public_spec;
+pub use stkcraft_modules::{CONE_FORMULA, cone_contract};
 
 /// Simple conic field-of-view test. Both vectors are normalized before the angle comparison.
 pub fn conic_fov(boresight: [f64; 3], target: [f64; 3], half_angle_rad: f64) -> Option<bool> {
@@ -11,20 +12,18 @@ pub fn conic_fov(boresight: [f64; 3], target: [f64; 3], half_angle_rad: f64) -> 
         if !(0.0..=std::f64::consts::PI).contains(&half_angle_rad) {
             return None;
         }
-        let unit = |[x, y, z]: [f64; 3]| {
-            let n = x.hypot(y).hypot(z);
-            if n.is_finite() && n > 0. { Some([x / n, y / n, z / n]) } else { None }
-        };
-        let [x, y, z] = unit(boresight)?;
-        let [u, v, w] = unit(target)?;
-        // A cosine alone loses the transverse component near zero and pi.
+        // This is an inclusive aperture decision. At ten degrees the
+        // measured half-chord angle can round one ULP above the edge.
+        // Keep the axial/transverse predicate with no widened tolerance.
+        let [x, y, z] = stkcraft_modules::geometry::unit_direction(boresight)?;
+        let [u, v, w] = stkcraft_modules::geometry::unit_direction(target)?;
         let transverse = (y * w - z * v).hypot(z * u - x * w).hypot(x * v - y * u);
         let theta = transverse.atan2(x * u + y * v + z * w);
         angle = Some(theta);
         Some(theta <= half_angle_rad)
     })();
     stkcraft_trace::function_result("mathlib::sensor::conic_fov", || {
-        stkcraft_trace::json!({"input":{"frame":"common_cartesian","axis":boresight,"direction":target,"half_angle_rad":half_angle_rad},
+        stkcraft_trace::json!({"input":{"frame":"common_cartesian","source":stkcraft_modules::releases::GEOMETRY_REVISION,"axis":boresight,"direction":target,"half_angle_rad":half_angle_rad},
             "output":{"angle_rad":angle,"inside":result},"error":result.is_none().then_some("invalid_cone")})
     });
     result
@@ -125,13 +124,13 @@ pub fn specs() -> Vec<FormulaSpec> {
             "Half-angles in [0,pi]. Values at or above pi/2 use projected-angle limits, outside the finite rectangular projection.",
         ]),
         public_spec(
-            "sensor.fov.conic",
+            CONE_FORMULA,
             "Simple conic field-of-view test",
             Domain::Sensor,
             "\\operatorname{atan2}(\\|\\hat b\\times\\hat u\\|,\\hat b\\cdot\\hat u)\\le\\theta_{1/2}",
             Source::new(
                 SourceKind::Derived,
-                "Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame",
+                "Cone half-angle definition with unit directions. JPL NAIF, VSEP, Particulars, https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/vsep_c.html",
             ),
             &["b", "u", "theta"],
             &[("boresight", "unit vector"), ("target", "unit vector"), ("half_angle", "rad")],
@@ -140,7 +139,10 @@ pub fn specs() -> Vec<FormulaSpec> {
             "conic_fov",
             &["crate:stkcraft-access", "command:access.compute", "command:timeline.compute", "command:report.preview"],
             "sensor.fov.conic.unit",
-        ),
+        ).with_assumptions([
+            "Nonzero finite vectors in a common orthonormal frame. Independent positive scales. Zero directions are rejected.",
+            "GeoCalc unit directions, atan2 of transverse and axial components, inclusive half-angle in [0,pi]. No tolerance or half-chord rounding at the threshold.",
+        ]),
     ];
     stkcraft_trace::function_result(
         "mathlib::sensor::specs",
@@ -184,6 +186,29 @@ mod tests {
         assert_eq!(rectangular_fov([0.; 3], A, A), None);
         assert_eq!(rectangular_fov([1.; 3], -A, A), None);
         assert_eq!(rectangular_fov([f64::NAN, 0., 1.], A, A), None);
+    }
+
+    #[test]
+    fn extreme_conic_rays_retain_the_inclusive_edge() {
+        let x = [1., 0., 0.];
+        // Adjacent binary64 slopes straddle the existing ten degree
+        // access control. Do not replace the test by a widened cone.
+        let ten = 10.0_f64.to_radians();
+        let tangent = ten.tan();
+        for (slope, inside) in [(tangent.next_down(), true), (tangent, true), (tangent.next_up(), false)] {
+            assert_eq!(conic_fov(x, [1., slope, 0.], ten), Some(inside));
+        }
+        let edge = std::f64::consts::FRAC_PI_4;
+        let min = f64::from_bits(1);
+        for s in [min, 1., f64::MAX] {
+            assert_eq!(conic_fov(x, [s, s, 0.], edge), Some(true));
+            assert_eq!(conic_fov(x, [s, s, 0.], edge.next_down()), Some(false));
+        }
+        assert_eq!(conic_fov(x, [1., min, 0.], 0.), Some(false));
+        assert_eq!(conic_fov(x, [1., min, 0.], min), Some(true));
+        assert_eq!(conic_fov(x, [0., 0., 0.], edge), None);
+        assert_eq!(conic_fov([f64::NAN, 0., 0.], x, edge), None);
+        assert_eq!(conic_fov(x, x, f64::INFINITY), None);
     }
 
     #[test]
