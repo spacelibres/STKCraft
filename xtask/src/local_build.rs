@@ -34,7 +34,10 @@ pub(super) fn managed(root: &Path, job: Job, run: impl FnOnce(&Path) -> Result<(
                 if directory { meta.is_dir() } else { meta.is_file() }
             })
         };
-        for component in ["dist", "local", "latest"] {
+        // Per-unit Linux test paths need the checkout within eight parents
+        // for shader and kernel catalogs. Keep scratch above local/latest.
+        let components: &[&str] = if job == Job::Checks { &["dist"] } else { &["dist", "local", "latest"] };
+        for component in components {
             out.push(component);
             if let Err(e) = fs::create_dir(&out) {
                 if e.kind() != ErrorKind::AlreadyExists {
@@ -191,7 +194,7 @@ mod tests {
         })
         .unwrap();
         let foreign = latest.join("stkcraft_web.wasm");
-        fs::create_dir(&foreign).unwrap();
+        fs::create_dir_all(&foreign).unwrap();
         fs::write(foreign.join("user"), b"untouched").unwrap();
         assert!(
             managed(&root, Job::Web, |dir| {
@@ -216,6 +219,23 @@ mod tests {
         assert!(build(&root, &["--wasm".into()]).is_err());
         assert_eq!(fs::read(latest.join("stkcraft_web.wasm")).unwrap(), b"previous");
         assert_eq!(fs::read_dir(latest).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn linux_test_executables_can_find_checkout_resources() {
+        let root = root("resources");
+        fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
+        managed(&root, Job::Checks, |dir| {
+            // Linux Cargo can place tests in per-unit output directories.
+            // load_native_text bounds the checkout search at eight parents.
+            for rel in ["debug/deps/example", "debug/build/stkcraft-automation/0000000000000000/out/example"] {
+                assert!(dir.join(rel).ancestors().skip(1).take(8).any(|p| p.join("Cargo.toml").is_file()));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(!root.join("dist/.checking").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

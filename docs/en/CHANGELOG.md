@@ -16,7 +16,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Validation
 
-- Built the desktop executable and checked its version. Built the web module and checked its header. Regression coverage includes replacement, failure preservation, overlap, unexpected directories and cleanup after checks.
+- Built the desktop executable and checked its version. Built the web module and checked its header. Regression coverage includes replacement, failure preservation, overlap, unexpected directories and cleanup after checks. Shortened the verification path after three Ubuntu screenshot tests could not locate the shader in Cargo's per-unit layout.
 
 ### Limitations
 
