@@ -74,6 +74,12 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 ### 文本 PCK 天体常数
 
+P2en 将 `modules.geometry.textPck` 的 `provider`、`profile`、`evidence` 和 `review` 分别对应到 GeoCalc、`TextPck::parse_standalone`、`TextPck::constant_records` 和 REVIEW-042。独立的本地探针可核对有效字段的数字摘要，不执行 Lean。`geoCalcBitwiseEquivalent` 为假指原生池。工程和文件操作权限不变。
+
+比较地球、火星和月球时，先用 `summary=true` 调用 `kernel.list`。把返回的 `loadedKernelSetSha256` 传给 `kernel.constants` 的 `expectedKernelSetSha256`，指定 `body=399`、`compareWith=[499,301]`，可选 `requireComplete=true`。主天体的返回结构保持兼容。`comparison.rows` 从主天体开始，按请求顺序列出各天体的单位、独立来源摘要和 `missing` 缺项。最终生效的字段无效、编号重复或摘要过期时整批拒绝。严格模式还会拒绝缺项。32 个天体是软件工作量上限。`allFieldsPresent` 只表示字段齐全。参照 [STK 中心天体配置](https://help.agi.com/stkdevkit/Content/stk/referenceFramesSettings.htm)，天体 GM 和系统 GM 分开查询。不会自动选择重力模型或时间约定。
+
+每个有效字段在 `components` 中提供有序记录。按 X、Y、Z 顺序标记三轴，保留两个赤道方向各自的半径，参照 [STK 椭球属性](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkCentralBodyEllipsoid.html)。按每行天体编号、字段、从零开始的分量序号、单位、文件摘要、数字摘要和 `binary64` 对照独立核验的 `lean --pck` 报告。命令返回 `leanChecked=false`，不传输原始数字文本，也不执行证明。
+
 用 `knowledge.status` 读取 `modules.geometry.textPck`。其中 `proof` 只涉及来源顺序。按 `valueProof` 查找 `modules.formal.pckConstants`，将 `sourceSha256` 与离线装配记录核对。七条数学结论有[明确前提](formal-methods.md)，不能作为文件认证、十进制转换证明或轨道精度保证。
 
 沿 `gridProof` 查询 `modules.formal.binary64`。检查总装来源摘要和导入的公式包摘要后再引用八条声明。范围从正零到最大有限正值。一次成功核验证明一对有理数和位模式的对应关系，未覆盖溢出、十进制文本提取和 Rust 实现。

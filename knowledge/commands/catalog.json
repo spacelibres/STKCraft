@@ -2679,11 +2679,25 @@
           "format": "int32",
           "type": "integer"
         },
+        "compareWith": {
+          "description": "Compare 1 to 31 additional unique body IDs in order. Requires expectedKernelSetSha256.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 31,
+          "minItems": 1,
+          "type": "array"
+        },
         "expectedKernelSetSha256": {
           "description": "Require the ordered kernel.list summary digest before selecting GM and radii. Pinned results omit paths.",
           "maxLength": 64,
           "minLength": 64,
           "type": "string"
+        },
+        "requireComplete": {
+          "description": "With compareWith, fail the entire request if any GM or set of radii is absent.",
+          "type": "boolean"
         }
       },
       "required": [

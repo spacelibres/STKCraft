@@ -36,7 +36,7 @@ pub mod geometry {
     pub use stkcraft_geocalc::spk::records::{
         ChebyshevSelection, MAX_RECORD_WORDS, Triplet, chebyshev_record, sampled_window_in_segment, window_start,
     };
-    pub use stkcraft_geocalc::{CoordinateSystem, matrix_to_quaternion, planetodetic_to_rectangular, to_coordinates};
+    pub use stkcraft_geocalc::{CoordinateSystem, PckConstantRecord, TextPck, matrix_to_quaternion, planetodetic_to_rectangular, to_coordinates};
 }
 
 /// The verifier checks these host pins before using upstream evidence.
@@ -150,15 +150,15 @@ pub mod releases {
     /// Raw upstream bytes are pinned before any platform newline conversion.
     pub const PUBLIC: [(&str, &str, &str); 5] = [
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
-        ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
+        ("geometry", "STKCraft-Geocalc", "a87b0ec3dbf6ff1fc5cab15cf1d7e851787998d590bf83f3f3f9b8c03ea0b1d5"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
         ("formal", "STKCraft-MathLib4", "5340c3ef9aceddb011afbc5866cd44c73ab35746357b0146b55bba634e880449"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
     pub const TIME_SHA256: &str = "ee6696b75ef7161def77ad4021637a9578534b91e76030e19dad0184b5e7f402";
-    pub const GEOMETRY_REVISION: &str = "ce192d9c997a48811b4c30b39ee3c9d2d30d45fe";
-    pub const GEOMETRY_SHA256: &str = "d4058280d5bf38d31624c1a9bba486c05ffc1e4498f57b2b392a2ae66e652d10";
+    pub const GEOMETRY_REVISION: &str = "75281c37ccbb4ba7d0768c25f8be2b7d664b4539";
+    pub const GEOMETRY_SHA256: &str = "6d183f298736844e2a4a7832dd44ff9092f893b5e842f7863fefa86dc05ce962";
     pub const ENVIRONMENT_REVISION: &str = "3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902";
     pub const SAFETY_REVISION: &str = "b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5";
     pub const SAFETY_REFERENCE_VERSION: &str = "0.1.237";
@@ -170,8 +170,8 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2em",
-        "updated":"2026-12-29"
+        "planRevision":"P2en",
+        "updated":"2026-12-30"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
     identity
@@ -252,7 +252,7 @@ pub fn catalog() -> Value {
             }
         },
         "geometry":{
-            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.18","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
+            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.23","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
             "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
                 "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
                     "lunisolar":{"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,"time":"naif0012.tls",
@@ -287,8 +287,10 @@ pub fn catalog() -> Value {
                              "timeArgument":"TT centuries since J2000","frame":"J2000 ecliptic","positionUnit":"km",
                              "formulas":[KEPLER_FORMULA,ZXZ_FORMULA]}},
             "textPck":{"command":"kernel.constants","body":"NAIF body ID","variables":["GM","RADII"],
+                "comparison":{"parameter":"compareWith","maxBodies":32,"requiresDigest":true,"requireCompleteDefault":false},
                 "units":["km**3/s**2","km"],"reader":"stkcraft_ephem::spice::TextPck",
-                "decimalConversion":"binary64NearestTiesEven","geoCalcBitwiseEquivalent":false,
+                "provider":"stkcraft-geocalc","profile":"TextPck::parse_standalone","evidence":"TextPck::constant_records",
+                "review":"REVIEW-042","decimalConversion":"binary64NearestTiesEven","geoCalcBitwiseEquivalent":false,
                 "pin":"kernel.list.loadedKernelSetSha256","priority":"lastDefinitionPerVariable",
                 "invalidOverride":"error","missing":"null","incrementalPool":false,
                 "mcpFileSelection":false,"projectQuery":false,"dynamicalConvention":"unspecified",

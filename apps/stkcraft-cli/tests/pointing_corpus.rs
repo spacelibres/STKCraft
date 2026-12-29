@@ -11,7 +11,7 @@ fn pin(s: &str) -> [u8; 32] {
 // The original frame stays bound. A CSV frame is an output request, not a
 // filter on the instrument's segments. No negative clock enters evaluation.
 #[test]
-#[ignore = "requires STKCRAFT_GEOCALC_GOLDEN from GeoCalc 0.2.18"]
+#[ignore = "requires STKCRAFT_GEOCALC_GOLDEN matching the pinned file digests"]
 fn native_clock_corpus() {
     let dir = PathBuf::from(std::env::var_os("STKCRAFT_GEOCALC_GOLDEN").unwrap());
     let pool = fs::read(dir.join("ck_extended.tsc")).unwrap();

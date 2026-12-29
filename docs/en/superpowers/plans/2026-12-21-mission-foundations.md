@@ -2273,3 +2273,11 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Pin the six MathLib4 0.1.13 declarations and their binary64 imports. Test malformed syntax, wrong words and exact range boundaries.
 2. Capture final GM and RADII tokens through the same standalone parser. Check both reviewed kernels independently in one local batch and compare positive components to the P2el baseline. Keep exact zero separate.
 3. Align assembly, MCP and Skill metadata. Reject stale files, digests and axiom reports. Preserve the existing runtime and record the unresolved proof boundary.
+
+### P2en · G2 / F2 / H4 · Share standalone PCK records
+
+1. Verify the tagged GeoCalc 0.2.23 package against the registry checksum and review the intervening CK options. Keep the existing CK query policy.
+2. Remove the host's standalone assignment observer. Feed the provider's ordered final records to the local checker and preserve the local incremental reader for other pools.
+3. Compare the two pinned inputs against the P2em evidence, including the rejected GM controls. Recheck MCP discovery, the project boundary and the compatibility of the two clients.
+4. Compare multiple central bodies in one pinned request. Reuse the same per-variable lookup for every row. Test strict missing fields, invalid winners, repeated IDs and a reordered source set.
+5. Refresh the eight input digests affected by the new provider. Lean replayed 48 scoped claims. The report for 399 components was byte-identical to P2em. Across five read-only MCP batches covering 145 bodies, 391 components matched the source, token and bit records. Each of eight zero GM cases rejected the whole request.

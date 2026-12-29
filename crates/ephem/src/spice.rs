@@ -1168,25 +1168,9 @@ fn parse_quoted_strings(value: &str) -> Vec<String> {
 
 type AssignmentMaps = (HashMap<String, Vec<f64>>, HashMap<String, String>);
 
-#[derive(Clone, Copy, PartialEq)]
-enum AssignmentMode {
-    Local,
-    StandalonePck,
-}
-
-fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
-    let result = parse_assignments_observed(text, AssignmentMode::Local, |_, _, _| {});
-    stkcraft_trace::function_result("ephem::spice::parse_assignments", || {
-        stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel"},
-           "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
-           "error":result.is_err()})
-    });
-    result
-}
-
 /// The operator audit uses exactly the same file limit as the runtime.
-pub const MAX_TEXT_KERNEL_BYTES: usize = 16 * 1024 * 1024;
-fn parse_assignments_observed(text: &str, mode: AssignmentMode, mut observe: impl FnMut(&str, usize, &str)) -> Result<AssignmentMaps, SpiceError> {
+pub const MAX_TEXT_KERNEL_BYTES: usize = stkcraft_modules::geometry::TextPck::MAX_BYTES;
+fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
     let result = (|| {
         // Bounded independently of the caller; text kernels must never allocate like SPKs.
         const MAX_TEXT_BYTES: usize = MAX_TEXT_KERNEL_BYTES;
@@ -1219,11 +1203,6 @@ fn parse_assignments_observed(text: &str, mode: AssignmentMode, mut observe: imp
             };
             let raw_name = line[..position].trim();
             let append = raw_name.ends_with('+');
-            // A standalone file cannot prove that an earlier pool did not contribute
-            // to the value. Check the operator here, never inside continuation lines.
-            if append && mode == AssignmentMode::StandalonePck {
-                return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool"));
-            }
             let name = if append { raw_name[..raw_name.len() - 1].trim_end() } else { raw_name };
             if name.is_empty() || name.len() > 32 || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '(' | ')' | '=')) {
                 return Err(SpiceError::Malformed("invalid kernel assignment name"));
@@ -1324,7 +1303,6 @@ fn parse_assignments_observed(text: &str, mode: AssignmentMode, mut observe: imp
                     if !number.is_finite() {
                         return Err(SpiceError::Malformed("non-finite kernel value"));
                     }
-                    observe(name, numbers.len(), token);
                     numbers.push(number);
                 }
                 if numbers.is_empty() {
@@ -1356,8 +1334,8 @@ fn parse_assignments_observed(text: &str, mode: AssignmentMode, mut observe: imp
         }
         Ok((arrays, strings))
     })();
-    stkcraft_trace::function_result("ephem::spice::parse_assignments_observed", || {
-        stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel","standalone":mode==AssignmentMode::StandalonePck},
+    stkcraft_trace::function_result("ephem::spice::parse_assignments", || {
+        stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel"},
            "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
            "error":result.is_err()})
     });

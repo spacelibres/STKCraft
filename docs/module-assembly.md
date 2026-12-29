@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-29 · P2em
+更新于 2026-12-30 · P2en
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -13,7 +13,7 @@
 | 责任方 | 唯一维护的能力 | 当前调用方式和限制 |
 |---|---|---|
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的公历日号、UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
-| [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/ce192d9c997a48811b4c30b39ee3c9d2d30d45fe) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.18。统一球面方向、WGS84 正逆解、旋转矩阵转四元数、选定星历记录及 CK 快照求值。只用时间的工程无需编译几何 |
+| [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/75281c37ccbb4ba7d0768c25f8be2b7d664b4539) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.23。统一球面方向、WGS84 正逆解、旋转矩阵转四元数、选定星历记录、CK 快照求值和独立文本 PCK 记录。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
 | [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/1ae3e838972093c4994a6acdf65568e2e4d04c0e) | 公式标识、定理、假设和证据发布 | 0.1.13 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | 交会筛查、协方差与碰撞风险 | 0.1.237 仅为仓库参考。独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
@@ -72,6 +72,10 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2en · 运行时与离线核验共用独立文件读取器
+
+G2 由 GeoCalc 0.2.23 提供最终生效的十进制数字和 binary64 值。宿主管理文件摘要、优先级及物理字段选择。F2 直接读取有序记录。H4 通过 `modules.geometry.textPck` 提供读取模式。原生池沿用自己的转换规则，现有 CK 策略不变。详见[本地核验](formal-methods.md)。 一次只读请求可在同一组内核下比较最多 32 个天体。
 
 ### P2em · 独立文件的十进制核验
 

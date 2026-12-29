@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.137] - 2026-12-30
+
+### Changes
+
+- P2en · 2026-12-30 · G2 / F2 / H4 · Pin GeoCalc 0.2.23 and share one standalone conversion across physical queries and local decimal checks. Compare several central bodies in a single read-only request.
+
+### Migration
+
+- P2en · Single-body kernel.constants is unchanged. Supply compareWith and the ordered kernel digest for comparisons. Completeness is optional. Wrong file headers, dates and oversized data lines no longer qualify as standalone PCK input.
+
+### Validation
+
+- P2en · Reproduced rejected batch requests and incorrect acceptance of an FK header in the direct library. Check both pinned kernels, per-field priority, invalid overrides, missing fields, stale digests and results through MCP. All 269 release tests passed with ignored tests included. Lean replayed 48 scoped claims and checked all 399 kernel components.
+
+### Limitations
+
+- P2en · X, Y and Z remain distinct. No dynamical convention or gravity model is inferred. Native and standalone pool bits can differ. Local rounding evidence does not establish parser correctness, physical accuracy or STK parity.
+
 ## [0.1.136] - 2026-12-30
 
 ### Changes

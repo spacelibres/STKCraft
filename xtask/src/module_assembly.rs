@@ -309,7 +309,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(pins["formal"]["binary64Sha256"], stkcraft_mathlib4::BINARY64_SHA256);
     assert_eq!(pins["formal"]["decimal64Sha256"], stkcraft_mathlib4::DECIMAL64_SHA256);
     assert_eq!(pins["time"]["version"], "0.2.10");
-    assert_eq!(pins["geometry"]["version"], "0.2.18");
+    assert_eq!(pins["geometry"]["version"], "0.2.23");
     assert_eq!(pins["environment"]["version"], stkcraft_modules::environment::VERSION);
     let rows = data["items"].as_array().context("missing export")?;
     assert_eq!(rows.len(), 18);
@@ -409,7 +409,7 @@ fn export_rejects_stale_mirrors_and_reports_failed_writes_without_logging_text()
     let _scope = stkcraft_trace::install(capture.clone());
     let mut bytes = Vec::new();
     let stale = MIRROR.replacen(" · P", " · private-marker-P", 1);
-    for drift in [MIRROR.replacen("0.2.18", "0.2.180", 1), MIRROR.replacen(stkcraft_modules::formal::REVISION, &"0".repeat(40), 1)] {
+    for drift in [MIRROR.replacen("0.2.23", "0.2.230", 1), MIRROR.replacen(stkcraft_modules::formal::REVISION, &"0".repeat(40), 1)] {
         assert!(write_plan(PLAN, &drift, None, &mut bytes).is_err());
         assert!(bytes.is_empty());
     }

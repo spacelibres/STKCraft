@@ -74,6 +74,12 @@ Inspect `knowledge.status.modules.geometry.elliptic`. For a TLE, `orbit.semiMajo
 
 ### Text PCK constants
 
+For P2en, match `modules.geometry.textPck.provider`, `profile`, `evidence` and `review` to GeoCalc, `TextPck::parse_standalone`, `TextPck::constant_records` and REVIEW-042. The independent local probe can compare token hashes on valid fields. It never runs Lean. A false `geoCalcBitwiseEquivalent` refers to the native pool. No additional file or project operations are exposed.
+
+To compare Earth, Mars and the Moon, request `kernel.list` with `summary=true`. Pass its `loadedKernelSetSha256` as `expectedKernelSetSha256` to `kernel.constants` with `body=399`, `compareWith=[499,301]` and optionally `requireComplete=true`. The primary reply stays compatible. `comparison.rows` includes the primary first, followed by the requested IDs. Each row keeps separate source hashes, units and a `missing` list. A bad winning field, repeated ID or stale digest invalidates the whole batch. In strict mode a missing field does too. The 32-body limit bounds request work. `allFieldsPresent` asserts availability only. Keep body and system GM distinct as in the [STK central body settings](https://help.agi.com/stkdevkit/Content/stk/referenceFramesSettings.htm). No gravity model or time convention is selected.
+
+Each present field contributes ordered records to `components`. The three axes use X, Y, Z in that order, preserving distinct equatorial axes as in [STK ellipsoid properties](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkCentralBodyEllipsoid.html). Match the row body ID plus field, zero-based component, unit, file and token digests and `binary64` to a separately verified `lean --pck` report. The command reports `leanChecked=false`. It never transmits the original numeric text or runs proof code.
+
 Inspect `modules.geometry.textPck` in `knowledge.status`. Its `proof` covers priority only. Follow `valueProof` to `modules.formal.pckConstants` and check `sourceSha256` against the offline assembly record. The seven statements have [explicit assumptions](formal-methods.md). File authority, decimal conversion and trajectory accuracy remain outside their scope.
 
 Follow `gridProof` to `modules.formal.binary64`. Match the assembly source digest and the imported bundle digest before relying on the eight declarations. The domain runs from positive zero through the largest finite word. A successful check binds one rational to one word. Overflow, decimal extraction and Rust correspondence remain outside this scope.

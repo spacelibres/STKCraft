@@ -1979,6 +1979,70 @@ fn text_pck_invalid_sources_never_enter_kernel_order() {
 }
 
 #[test]
+fn body_constants_compare_one_ordered_set_without_mutating_the_engine() {
+    let dir = temp_dir();
+    let file = dir.join("private-pck-batch.tpc");
+    std::fs::write(&file, "KPL/PCK\n\\begindata\nBODY1_GM=1\nBODY1_RADII=(4 3 2)\nBODY2_GM=2\nBODY3_GM=0\nBODY-7_RADII=(3 2 1)\n").unwrap();
+    let mut engine = Engine::new();
+    engine.execute("kernel.load", &fixture_kernel_params(&file)).unwrap();
+    let before = engine.kernel_generation();
+    let pin = engine.execute("kernel.list", &json!({"summary":true})).unwrap()["loadedKernelSetSha256"].clone();
+    let args = json!({"body":1,"expectedKernelSetSha256":pin,"compareWith":[-7,2,90]});
+    let result = engine.execute("kernel.constants", &args).unwrap();
+    assert_eq!(result["body"], 1);
+    let comparison = &result["comparison"];
+    assert_eq!(comparison["allFieldsPresent"], false);
+    let rows = comparison["rows"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["body"].as_i64().unwrap()).collect::<Vec<_>>(), [1, -7, 2, 90]);
+    assert_eq!(rows[0]["gm"], result["gm"]);
+    assert_eq!(rows[0]["radii"]["value"], json!([4., 3., 2.]));
+    assert_eq!(rows[0]["missing"], json!([]));
+    assert!(result.get("components").is_none());
+    assert_eq!(comparison["leanChecked"], false);
+    let fields = &rows[0]["components"];
+    assert_eq!(fields[0]["binary64"], "3ff0000000000000");
+    assert_eq!(fields[0]["tokenSha256"], format!("{:x}", Sha256::digest(b"1")));
+    assert!(fields[0]["axis"].is_null());
+    assert_eq!(fields[1]["axis"], "x");
+    assert_eq!(fields[2]["axis"], "y");
+    assert_eq!(fields[3]["axis"], "z");
+    assert_eq!(fields[3]["component"], 2);
+    assert_eq!(fields[3]["binary64"], "4000000000000000");
+    assert_eq!(rows[3]["components"], json!([]));
+    assert_eq!(rows[1]["missing"], json!(["gm"]));
+    assert_eq!(rows[2]["missing"], json!(["radii"]));
+    assert_eq!(rows[3]["missing"], json!(["gm", "radii"]));
+    assert!(!result.to_string().contains("private-pck"));
+    let mut strict = args.clone();
+    strict["requireComplete"] = json!(true);
+    assert!(engine.execute("kernel.constants", &strict).is_err());
+    for ids in [
+        json!(null),
+        json!([]),
+        json!([1]),
+        json!([2, 2]),
+        json!([2, 3]),
+        json!([1.2]),
+        json!(["3"]),
+        json!([2147483648_i64]),
+        json!((10..42).collect::<Vec<_>>()),
+    ] {
+        let mut bad = args.clone();
+        bad["compareWith"] = ids;
+        assert!(engine.execute("kernel.constants", &bad).is_err());
+    }
+    assert!(engine.execute("kernel.constants", &json!({"body":1,"compareWith":[2]})).is_err());
+    assert!(engine.execute("kernel.constants", &json!({"body":1,"requireComplete":true})).is_err());
+    let mut edge = args.clone();
+    edge["compareWith"] = json!((10..41).collect::<Vec<_>>());
+    assert_eq!(engine.execute("kernel.constants", &edge).unwrap()["comparison"]["rows"].as_array().unwrap().len(), 32);
+    edge["expectedKernelSetSha256"] = json!("0".repeat(64));
+    assert!(matches!(engine.execute("kernel.constants", &edge), Err(EngineError::StaleAnalysis)));
+    assert_eq!(engine.kernel_generation(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn body_constants_use_independent_pck_precedence_and_record_sources() {
     let dir = temp_dir();
     let first = dir.join("first.tpc");

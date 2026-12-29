@@ -52,17 +52,15 @@ impl Batch {
     // Zero GM is an informative negative control even when its encoding is exact.
     fn append(&mut self, text: &str, pin: &str) -> Result<()> {
         audited!("pck::Batch::append", json!({"sourceSha256":pin,"bytes":text.len(),"components":self.records.len()}), {
-            let (kernel, fields) = TextPck::standalone_tokens(text)?;
+            let kernel = TextPck::parse_standalone(text)?;
+            let fields = kernel.standalone_records()?;
             ensure!(!fields.is_empty(), "no GM or RADII assignments");
-            for (key, tokens) in fields {
-                let (id, field) = key.strip_prefix("BODY").and_then(|s| s.split_once('_')).context("invalid PCK name")?;
-                let body = id.parse::<i32>().context("invalid PCK body")?;
-                ensure!(body.to_string() == id, "noncanonical PCK body");
-                let words = kernel.array(&key).context("missing PCK array")?;
-                let (unit, checked) = match field {
-                    "GM" if words.len() == 1 => ("km**3/s**2", kernel.checked_gm(body).map(|v| v.map(|x| vec![x]))),
-                    "RADII" if words.len() == 3 => ("km", kernel.checked_radii(body).map(|v| v.map(Vec::from))),
-                    _ => anyhow::bail!("invalid PCK field or arity"),
+            for record in fields {
+                let (body, field, unit, tokens, words) = (record.body, record.field, record.unit, record.tokens, record.values);
+                let checked = match field {
+                    "GM" => kernel.checked_gm(body).map(|v| v.map(|x| vec![x])),
+                    "RADII" => kernel.checked_radii(body).map(|v| v.map(Vec::from)),
+                    _ => anyhow::bail!("unexpected planetary field"),
                 };
                 ensure!(
                     words.len() == tokens.len() && self.records.len().saturating_add(words.len()) <= formal::PCK_MAX_COMPONENTS,
@@ -156,7 +154,7 @@ mod tests {
     #[test]
     fn batch_binds_the_last_assignment_and_rechecks_each_source() -> Result<()> {
         let path = std::env::temp_dir().join(format!("stkcraft-pck-decimal-{}.tpc", std::process::id()));
-        let text = "private header\n\\begindata\nBODY2_GM=9\nBODY2_GM=+1.25D0\nBODY-1_RADII=(5,4,3)\nBODY3_GM=0\nBODY4_RADII=(0,2,3)";
+        let text = "KPL/PCK\nprivate header\n\\begindata\nBODY2_GM=9\nBODY2_GM=+1.25D0\nBODY-1_RADII=(5,4,3)\nBODY3_GM=0\nBODY4_RADII=(0,2,3)";
         fs::File::create_new(&path)?.write_all(text.as_bytes())?;
         let args = [path.to_string_lossy().into_owned(), format!("{:x}", Sha256::digest(text.as_bytes()))];
         let batch = Batch::load(&args)?;
@@ -190,8 +188,9 @@ mod tests {
 
     #[test]
     fn invalid_fields_and_oversized_batches_fail_closed() {
-        let check =
-            |assignment: &str| Batch { source: String::new(), records: Vec::new() }.append(&format!("\\begindata\n{assignment}"), &"0".repeat(64));
+        let check = |assignment: &str| {
+            Batch { source: String::new(), records: Vec::new() }.append(&format!("KPL/PCK\n\\begindata\n{assignment}"), &"0".repeat(64))
+        };
         for invalid in [
             "BODY1_GM=1\nBODY1_GM='hidden'",
             "BODY1_GM=(1 2)",
@@ -209,6 +208,7 @@ mod tests {
         assert!(check(&format!("BODY1_GM=1.{}", "0".repeat(127))).is_err());
         let limit = (0..formal::PCK_MAX_COMPONENTS).map(|i| format!("BODY{i}_GM=1\n")).collect::<String>();
         assert!(check(&limit).is_ok());
+        assert!(Batch { source: String::new(), records: Vec::new() }.append("KPL/FK\n\\begindata\nBODY1_GM=1", &"0".repeat(64)).is_err());
         assert!(check(&(limit + "BODY-1_GM=1")).is_err());
     }
 

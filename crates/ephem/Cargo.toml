@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
-# Opt-in token capture for the local proof tool only.
+# Complete standalone token inventories for the local proof tool only.
 pck-evidence = []
 
 [dependencies]
