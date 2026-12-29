@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.127] - 2026-12-29
+
+### Changes
+
+- P2ee · 2026-12-29 · T2 / G2 / F2 / H4 · Allow a CK request in TDB seconds past J2000 through the pinned type-1 clock. Check the clock round trip and matched epoch independently against the original request in exact binary64 units. Pin five more scoped MathLib4 0.1.9 results.
+
+### Migration
+
+- P2ee · Keep existing encodedTicks requests and v2 pins. Choose one time input. Only requestEtTdbSeconds accepts maxEtOffsetSeconds, which defaults to zero. No project format change.
+
+### Validation
+
+- P2ee · Compared 10,871 MRO and JUICE clock reference values by bits. Cassini ET produced 46 hits and 2 misses. All 32 tighter limits were rejected. Updated seven stale timeline replay expectations after matching their full digests against 0.1.126. Original archives remain pinned. No whole-algorithm proof or STK measurement.
+
+### Limitations
+
+- P2ee · A binary64 ET cannot encode every tick. In the pinned CK4–6 regression 168 of 27,384 nonnegative requests changed availability after projection to ET and back. Retain original ticks for exact replay. The epoch limit controls reported time separation only.
+
 ## [0.1.126] - 2026-12-29
 
 ### Changes

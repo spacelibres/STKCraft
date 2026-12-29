@@ -56,6 +56,27 @@ fn read_input(spec: &str, limit: u64) -> Result<(Vec<u8>, [u8; 32])> {
     result
 }
 
+#[derive(clap::Args, Debug)]
+pub(super) struct Query {
+    #[arg(long, required_unless_present = "request_et_tdb_seconds", conflicts_with = "request_et_tdb_seconds")]
+    encoded_ticks: Option<f64>,
+    /// TDB seconds past J2000. Converted to continuous ticks using the selected clock.
+    #[arg(long, allow_negative_numbers = true, required_unless_present = "encoded_ticks")]
+    request_et_tdb_seconds: Option<f64>,
+    /// Inclusive absolute limit for both the clock round trip and hit in ET mode. Default zero seconds.
+    #[arg(long, requires = "request_et_tdb_seconds")]
+    max_et_offset_seconds: Option<f64>,
+    /// Explicit tolerance in encoded ticks. Zero keeps a strict match.
+    #[arg(long, default_value_t = 0.)]
+    tolerance_ticks: f64,
+    /// Output axes. Omit for native. Inertial conversion is limited to built-in IDs 1 through 21.
+    #[arg(long, allow_negative_numbers = true)]
+    output_frame: Option<i32>,
+    /// Search only records with angular velocity.
+    #[arg(long)]
+    require_rates: bool,
+}
+
 impl Selection {
     pub(super) fn bind(&self, engine: &mut Engine) -> Result<Option<String>> {
         let _scope = engine.debug_trace_scope();
@@ -85,13 +106,27 @@ impl Selection {
         result
     }
 
-    pub(super) fn query(&self, mut engine: Engine, ticks: f64, tolerance: f64, output_frame: Option<i32>, rates: bool) -> Result<()> {
+    pub(super) fn query(&self, mut engine: Engine, query: Query) -> Result<()> {
+        let Query {
+            encoded_ticks: ticks,
+            request_et_tdb_seconds: et,
+            max_et_offset_seconds: limit,
+            tolerance_ticks: tolerance,
+            output_frame,
+            require_rates: rates,
+        } = query;
         let _scope = engine.debug_trace_scope();
         let result = (|| {
             let pin = self.bind(&mut engine)?.context("pointing requires a native CK selection")?;
-            ensure!(ticks.is_finite(), "encoded ticks must be finite");
+
+            ensure!(ticks.into_iter().chain(et).chain(limit).all(f64::is_finite), "time values must be finite");
             ensure!(tolerance.is_finite(), "tick tolerance must be finite");
-            let mut params = json!({"expectedSourceSha256":pin,"encodedTicks":ticks,"toleranceTicks":tolerance,"requireRates":rates});
+            let mut params = json!({"expectedSourceSha256":pin,"toleranceTicks":tolerance,"requireRates":rates});
+            for (key, value) in [("encodedTicks", ticks), ("requestEtTdbSeconds", et), ("maxEtOffsetSeconds", limit)] {
+                if let Some(v) = value {
+                    params[key] = json!(v);
+                }
+            }
             if let Some(frame) = output_frame {
                 params["outputFrame"] = json!(frame);
             }
@@ -102,7 +137,7 @@ impl Selection {
         })();
         function_result("cli::pointing::Selection::query", || {
             json!({
-                "input":{"encoded_ticks":ticks,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
+                "input":{"encoded_ticks":ticks,"request_et_tdb_j2000_s":et,"max_et_offset_s":limit,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
                 "output":result.as_ref().ok(),"error":result.is_err()
             })
         });

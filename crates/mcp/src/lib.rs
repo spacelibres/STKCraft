@@ -68,7 +68,7 @@ const MCP_TOOLS: [(&str, &str); 31] = [
     ),
     (
         "kernel.pointing",
-        "Use kernel.list pointingSource.sha256 as expectedSourceSha256. Defaults are toleranceTicks=0 and native axes. Check matchedTicks, tickOffset and deltaExceedsTolerance before using the returned epoch. outputFrame may request inertial axes. requireRates selects angular velocity in the output axes (rad/s).",
+        "Use kernel.list pointingSource.sha256 as expectedSourceSha256. Choose encodedTicks or requestEtTdbSeconds (TDB seconds past J2000). Only ET accepts maxEtOffsetSeconds, default zero, for both clock and matched epoch. Check clockRoundTripSeconds and etOffsetSeconds. Defaults are toleranceTicks=0 and native axes. Check matchedTicks, tickOffset and deltaExceedsTolerance before using the returned epoch. outputFrame may request inertial axes. requireRates selects angular velocity in the output axes (rad/s).",
     ),
     (
         "kernel.orientation",
@@ -879,8 +879,9 @@ mod tests {
         assert!(WORKFLOW_SKILL.contains("Stkcraft.cone_half_chord"));
         let provider = &routes["formal"];
         let window = &provider["ckWindow"];
-        assert_eq!(window["sourceSha256"], "5141cd3cc3881af88d891b5c26596096a3a8fe258f41b4c9c8ee4592329602d9");
-        assert_eq!(window["theorems"].as_array().unwrap().len(), 7);
+        assert_eq!(window["sourceSha256"], "58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34");
+        assert_eq!(window["theorems"].as_array().unwrap().len(), 12);
+        assert_eq!(window["theorems"][9], "Stkcraft.GeoCalc.ck_et_units");
         assert_eq!(window["generalRounding"], "unverified");
         assert_eq!(window["certified"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal.ckWindow"));
@@ -895,6 +896,10 @@ mod tests {
         let snapshot = &routes["time"]["spacecraftClock"]["ck"]["snapshot"];
         assert_eq!(snapshot["quaternionPolicy"], "checked");
         assert_eq!(snapshot["command"], "kernel.pointing");
+        assert_eq!(snapshot["timeInputs"], serde_json::json!(["encodedTicks", "requestEtTdbSeconds"]));
+        assert_eq!(snapshot["epochQuery"]["limit"], "exactBinary64Difference");
+        assert_eq!(snapshot["epochQuery"]["defaultMaxEtOffsetSeconds"], 0);
+        assert!(WORKFLOW_SKILL.contains("maxEtOffsetSeconds"));
         assert_eq!(snapshot["hostSelectionRequired"], true);
         assert_eq!(snapshot["mcpFileSelection"], false);
         assert_eq!(snapshot["pin"], "kernel.list.pointingSource.sha256");
@@ -914,8 +919,8 @@ mod tests {
         assert_eq!(layout["rustCorrespondence"], "unverified");
         assert_eq!(layout["pointingAccuracy"], "unverified");
         assert!(WORKFLOW_SKILL.contains("modules.formal.ckLayout"));
-        assert_eq!(provider["version"], "0.1.7");
-        assert_eq!(provider["revision"], "3dffabbd6e00e603a4e8b1a834f2ccf627ac46ef");
+        assert_eq!(provider["version"], "0.1.9");
+        assert_eq!(provider["revision"], "e674705449358f94271885decc5628260205d15f");
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));

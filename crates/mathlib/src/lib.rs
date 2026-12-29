@@ -26,6 +26,7 @@ pub const TRANSITION_PROOF_SHA256: &str = "721d4d10711a087ae982797ec5cd7fbaa824b
 
 pub mod binary64;
 pub mod evidence;
+pub mod exact;
 pub mod formulas;
 pub mod gate;
 pub mod interval_machine;

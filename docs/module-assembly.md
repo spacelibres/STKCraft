@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-29 · P2ed
+更新于 2026-12-29 · P2ee
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -15,7 +15,7 @@
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的公历日号、UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/ce192d9c997a48811b4c30b39ee3c9d2d30d45fe) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.18。统一球面方向、WGS84 正逆解、旋转矩阵转四元数、选定星历记录及 CK 快照求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/3dffabbd6e00e603a4e8b1a834f2ccf627ac46ef) | 公式标识、定理、假设和证据发布 | 0.1.7 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e674705449358f94271885decc5628260205d15f) | 公式标识、定理、假设和证据发布 | 0.1.9 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | 交会筛查、协方差与碰撞风险 | 0.1.237 仅为仓库参考。独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
 | 私有身份与工程服务 | 注册、验证、账户恢复、授权、工程归属和修订冲突 | 公开端只消费授权结果与允许的工程操作。禁止带入密码实现、用户资料、内部地址或密钥 |
 
@@ -72,6 +72,12 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2ee · 按 ET 查询 CK
+
+T2 通过绑定的 SCLK 在 J2000 起算的 TDB 秒和连续计数之间转换。G2 继续维护选段优先级和姿态求值。H4 在原有本机命令中调用 `CkSnapshot::pointing_at_et`。调用方只能选一种时间输入。计数容差和 ET 绝对偏差上限相互独立，默认均为零。宿主授权及文件范围保持不变。
+
+F2 核验 MathLib4 0.1.9 新增的五条命题。按序核对时钟窗口的十二个命题和源码摘要。见[命令合同](cli.md)和[证明边界](formal-methods.md)。回退时一并恢复 0.1.126 主工程和 0.1.7 证据。v2 来源摘要和已保存工程不变。
 
 ### P2ed · CK 计数容差与输出轴
 
@@ -358,12 +364,12 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 | G1 | geometry | H1 | 删除相机和非地球传感器重复球面转换，验证极点、零向量和非法输入 | 已接入 |
 | F1 | formal | T1 | 整数纪元换算的定义域、纳秒余数、双向恢复及溢出边界，执行 Lean 公理审计 | 已核验 Stkcraft.module_epoch |
 | H3 | host | T1、G1 | 外部 Cargo 客户端以固定 LSK 和 DE440s 核对状态、时间与方向 | 已回放 |
-| T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK。P2dx 统一公历日号与年积日检查。P2dy 统一 Bulletin A 的 UT1 解码与预报检查。P2dz 统一两行根数历元解码与十进制刻度 |
+| T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK。P2dx 统一公历日号与年积日检查。P2dy 统一 Bulletin A 的 UT1 解码与预报检查。P2dz 统一两行根数历元解码与十进制刻度 P2ee 核验 ET 请求和两项历元限值。 |
 | G2 | geometry | G1、T2 | 迁移 `ephem/spice.rs` 求值与 `frames` 同义坐标变换。保留文件校验、分块读取、轴系约束，逐个类型比对位置速度 | 已接入四种 SPK、WGS84、天体站点与姿态。选窗见 P2ce，站点见 P2ci，定向见 P2co。P2cz 核验二进制 PCK 2 型。P2ea 接入 CK 快照和受检方向  P2ed 核对时钟窗口与输出轴。 |
 | E1 | environment | H2、T1 | 由授权宿主发现环境服务，验证工具、系数摘要、坐标、输入历元与模型范围，拒绝缺项 | 大气、两份磁场系数和四份图谱的本地服务已核验。P2cv 通过逐次审核。线上鉴权见 I1 |
 | E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放。P2dl 验证 GFZ 观测驱动 |
 | S1 | safety | H1 | 定义独立服务边界。复用任务状态和 CCSDS 协方差顺序，拒绝不完整、不匹配或未获授权的数据对 | 已验证本地合同。P2dr 核验两种 OPM 编码的完整性。P2ds 核对两份原文与同一任务快照 |
-| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入。P2dp 接入 0.1.1 协方差递归命题。P2dq 接入 0.1.2 有限字段缩放证明。P2ea 单独核验 0.1.5 的 CK 整数定理。P2eb 核验 0.1.6 独立四元数实数命题  P2ed 核对时钟窗口与输出轴。 |
+| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入。P2dp 接入 0.1.1 协方差递归命题。P2dq 接入 0.1.2 有限字段缩放证明。P2ea 单独核验 0.1.5 的 CK 整数定理。P2eb 核验 0.1.6 独立四元数实数命题  P2ed 核对时钟窗口与输出轴。 P2ee 核验 ET 请求和两项历元限值。 |
 | I1 | identity | H2 | 两端共用官方登录和工程授权，在私有服务验证拒绝、吊销、越权和最小返回字段 | P2dc 已核验本地拒绝、撤销和单工程核验的空响应，线上待验 |
 | I2 | identity | I1 | 共用工程列表、打开、保存、修订前提、冲突响应和跨端恢复，验证跨账户隔离 | 已核验本地隔离、冲突和重开，P2cn 统一修订号规则，P2dc 核验跨端下载及连续切换修订，线上待验 |
 | S2 | safety | S1、G2、I1 | 私有宿主核对服务与传输，验证协方差半正定性，按独立参考值核验交会时间、错失距离与碰撞概率。禁止另起轨道传播 | P2cm 已验证半正定性，P2cn 已核对本地逐次审核。服务与结果核验等待 I1 |

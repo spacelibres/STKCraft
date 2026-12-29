@@ -345,21 +345,12 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Query a host-selected native CK at a continuous encoded tick.
+    /// Query a host-selected native CK at continuous encoded ticks or a TDB epoch.
     Pointing {
         #[command(flatten)]
         source: Box<pointing::Selection>,
-        #[arg(long)]
-        encoded_ticks: f64,
-        /// Explicit tolerance in encoded ticks. Zero keeps a strict match.
-        #[arg(long, default_value_t = 0.)]
-        tolerance_ticks: f64,
-        /// Output axes. Omit for native. Inertial conversion is limited to built-in IDs 1 through 21.
-        #[arg(long, allow_negative_numbers = true)]
-        output_frame: Option<i32>,
-        /// Search only records with angular velocity.
-        #[arg(long)]
-        require_rates: bool,
+        #[command(flatten)]
+        query: pointing::Query,
     },
     /// Serve engine tools over stdio JSON-RPC.
     Mcp {
@@ -475,9 +466,7 @@ fn main() -> Result<()> {
         Command::Knowledge { root, status, list, search, skill, system, write, check, limit } => {
             run_knowledge(root.as_deref(), status, list, search.as_deref(), skill.as_deref(), system, write, check, limit)
         }
-        Command::Pointing { source, encoded_ticks, tolerance_ticks, output_frame, require_rates } => {
-            source.query(configured_engine(), encoded_ticks, tolerance_ticks, output_frame, require_rates)
-        }
+        Command::Pointing { source, query } => source.query(configured_engine(), query),
         Command::Mcp { selection, source, project, eop_file, read_only } => {
             let mut engine = selection.engine()?;
             source.bind(&mut engine)?;

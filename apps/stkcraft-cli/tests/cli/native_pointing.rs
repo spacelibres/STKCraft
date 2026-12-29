@@ -108,6 +108,148 @@ fn bound_test_snapshot(bytes: Vec<u8>) -> stkcraft_ephem::spice::CkSnapshot<'sta
 }
 
 #[test]
+fn epoch_queries_preserve_fractional_ticks_and_require_independent_limits() {
+    let (ck, clock) = source(true);
+    let args = [
+        "pointing",
+        "--ck",
+        &ck,
+        "--sclk",
+        &clock,
+        "--spacecraft",
+        "-9",
+        "--instrument",
+        "-901",
+        "--frame",
+        "1",
+        "--request-et-tdb-seconds",
+        "1025.125",
+        "--tolerance-ticks",
+        "0.5",
+        "--max-et-offset-seconds",
+        "0.125",
+        "--output-frame",
+        "17",
+        "--require-rates",
+    ];
+    let out = cli(&args);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let hit: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(hit["encodedTicks"], 4.5);
+    assert_eq!(hit["matchedTicks"], 4.);
+    assert_eq!(hit["requestEtTdbSeconds"], 1025.125);
+    assert_eq!(hit["clockEtTdbSeconds"], 1025.125);
+    assert_eq!(hit["clockRoundTripSeconds"], 0.);
+    assert_eq!(hit["etTdbSeconds"], 1025.);
+    assert_eq!(hit["etOffsetSeconds"], -0.125);
+    assert_eq!(hit["maxEtOffsetSeconds"], 0.125);
+    assert!(hit["angularVelocityRadS"].is_array());
+    assert_eq!(hit["outputFrame"], 17);
+    let pin = &hit["source"]["sha256"];
+    let mut flags = args[..11].to_vec();
+    flags[0] = "--read-only";
+    let mut requests = vec![
+        call(
+            1,
+            "kernel.pointing",
+            json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.125,"toleranceTicks":0.5,"maxEtOffsetSeconds":0.125,"outputFrame":17,"requireRates":true}),
+        ),
+        call(2, "kernel.pointing", json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.125})),
+        call(3, "kernel.pointing", json!({"expectedSourceSha256":pin,"requestEtTdbSeconds":1025.})),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
+    ];
+    for (i, mut bad) in [
+        json!({}),
+        json!({"encodedTicks":4.,"requestEtTdbSeconds":1025.}),
+        json!({"encodedTicks":4.,"maxEtOffsetSeconds":0.}),
+        json!({"requestEtTdbSeconds":null}),
+        json!({"requestEtTdbSeconds":1025.,"encodedTicks":null}),
+        json!({"requestEtTdbSeconds":1025.125,"toleranceTicks":0.5}),
+        json!({"requestEtTdbSeconds":1025.125,"toleranceTicks":0.5,"maxEtOffsetSeconds":f64::from_bits(0.125_f64.to_bits()-1)}),
+        json!({"requestEtTdbSeconds":1025.,"maxEtOffsetSeconds":-1.}),
+        json!({"requestEtTdbSeconds":1025.,"maxEtOffsetSeconds":null}),
+        json!({"requestEtTdbSeconds":1041.}),
+        json!({"requestEtTdbSeconds":1025.,"sclk":"local-secret"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bad["expectedSourceSha256"] = pin.clone();
+        requests.push(call(5 + i as u8, "kernel.pointing", bad));
+    }
+    let rows = invoke(&flags, &requests);
+    assert_eq!(rows.len(), requests.len() + 1);
+    assert_eq!(rows[1]["result"]["structuredContent"], hit);
+    let miss = &rows[2]["result"]["structuredContent"];
+    assert_eq!(miss["found"], false);
+    assert_eq!(miss["encodedTicks"], 4.5);
+    assert_eq!(miss["clockEtTdbSeconds"], 1025.125);
+    assert_eq!(miss["maxEtOffsetSeconds"], 0.);
+    for key in ["etOffsetSeconds", "etTdbSeconds", "matchedTicks", "referenceToInstrument"] {
+        assert_eq!(miss.get(key), Some(&Value::Null));
+    }
+    assert_eq!(rows[3]["result"]["structuredContent"]["etOffsetSeconds"], 0.);
+    let schema = &rows[4]["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "kernel.pointing").unwrap()["inputSchema"];
+    assert_eq!(schema["oneOf"], json!([{"required":["encodedTicks"]},{"required":["requestEtTdbSeconds"]}]));
+    assert_eq!(schema["dependentRequired"]["maxEtOffsetSeconds"], json!(["requestEtTdbSeconds"]));
+    for row in &rows[5..] {
+        assert!(row["error"].is_object() || row["result"]["isError"] == true, "{row}");
+    }
+    for extra in [&["--encoded-ticks", "4"][..], &["--encoded-ticks", "4", "--max-et-offset-seconds", "1"][..], &[]] {
+        let mut invalid = if extra.len() == 2 { args[..13].to_vec() } else { args[..11].to_vec() };
+        invalid.extend_from_slice(extra);
+        assert!(!cli(&invalid).status.success());
+    }
+}
+
+#[test]
+fn epoch_limit_is_checked_before_and_after_selection_in_exact_units() {
+    use stkcraft_ephem::spice::{CkBinding, ClockText, Type1Clock};
+    let scenario = |calibration: &str| {
+        let text = std::str::from_utf8(CLOCK).unwrap().replace("0 1024 0.25", calibration);
+        let bytes = synthetic(true);
+        Type1Clock::load(-9, ClockText { bytes: text.as_bytes(), sha256: Sha256::digest(text.as_bytes()).into() }, None)
+            .unwrap()
+            .into_ck_snapshot(bytes.clone(), CkBinding { spacecraft_id: -9, instrument: -901, frame: 1, ck_sha256: Sha256::digest(&bytes).into() })
+            .unwrap()
+    };
+    // Counter 4 begins the new calibration. Request 4 maps to counter
+    // 4 under the earlier coefficient but maps back to second 8.
+    let gap = scenario("0 0 1 4 8 2");
+    for limit in [0., f64::from_bits(4_f64.to_bits() - 1)] {
+        assert!(gap.pointing_at_et(4., 0., limit, false, 1).is_err());
+    }
+    let accepted = gap.pointing_at_et(4., 0., 4., false, 1).unwrap();
+    assert_eq!(accepted.encoded_ticks, 4.);
+    assert_eq!(accepted.clock_et_tdb_s, 8.);
+    assert_eq!(accepted.clock_round_trip_s, 4.);
+    assert_eq!(accepted.et_offset_s, Some(4.));
+    assert_eq!(accepted.pointing.unwrap().tick_offset, 0.);
+    // Even on a miss, the gap must be detected before evaluating CK.
+    assert!(gap.pointing_at_et(5., 0., 0., false, 1).is_err());
+    assert_eq!(gap.pointing_at_et(5., 0., 5., false, 1).unwrap().pointing, None);
+    // Selected tick 8 crosses a change of rate at tick 7.
+    let variable = scenario("0 0 1 7 7 2");
+    let hit = variable.pointing_at_et(6.5, 1.5, 2.5, true, 1).unwrap();
+    assert_eq!((hit.encoded_ticks, hit.pointing.unwrap().encoded_ticks), (6.5, 8.));
+    assert_eq!(hit.et_offset_s, Some(2.5));
+    assert!(variable.pointing_at_et(6.5, 1.5, 1.5, true, 1).is_err());
+    // Subtraction alone would round this out-of-budget shift down to 1.
+    let before_zero = -2_f64.powi(-55);
+    assert_eq!(1. - before_zero, 1.);
+    for (clock, ticks, reason) in [("0 -4 1 4 1 1", 0., "SCLK round trip"), ("0 -3 1", 1., "CK epoch")] {
+        let c = scenario(clock);
+        let err = c.pointing_at_et(before_zero, ticks, 1., false, 1).unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+        let ok = c.pointing_at_et(before_zero, ticks, f64::from_bits(1_f64.to_bits() + 1), false, 1).unwrap();
+        assert_eq!(ok.et_offset_s, Some(1.));
+    }
+    for (et, limit) in [(f64::INFINITY, 0.), (f64::NAN, 1.), (4., f64::NAN), (4., f64::INFINITY), (4., -1.)] {
+        assert!(gap.pointing_at_et(et, 0., limit, false, 1).is_err());
+    }
+}
+
+#[test]
 fn rate_selection_does_not_change_later_attitudes() {
     let snapshot = bound_test_snapshot(overlapping(1));
     let cold = snapshot.pointing(6., false).unwrap().unwrap();
@@ -246,7 +388,9 @@ fn native_pointing_agrees_across_cli_and_mcp_and_refuses_rebinding() {
     let tool = tools.iter().find(|v| v["name"] == "kernel.pointing").unwrap();
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     let properties = tool["inputSchema"]["properties"].as_object().unwrap();
-    assert_eq!(properties.len(), 5);
+    assert_eq!(properties.len(), 7);
+    assert_eq!(properties["requestEtTdbSeconds"]["type"], "number");
+    assert_eq!(properties["maxEtOffsetSeconds"]["minimum"], 0.);
     assert_eq!(properties["outputFrame"]["type"], "integer");
     assert_eq!(properties["toleranceTicks"]["minimum"], 0.);
     let result = |i: usize| &rows[i]["result"]["structuredContent"];
@@ -366,6 +510,10 @@ fn pointing_source_is_immutable_and_traced_independently_of_orbit_sources() {
     let after = engine.execute("kernel.list", &json!({"summary":true})).unwrap();
     assert_eq!(before["loadedKernelSetSha256"], after["loadedKernelSetSha256"]);
     assert_eq!(after["pointingSource"]["sha256"], pin);
+    let epoch = |et: f64| json!({"requestEtTdbSeconds":et,"expectedSourceSha256":pin});
+    assert_eq!(engine.execute("kernel.pointing", &epoch(1025.)).unwrap()["found"], true);
+    assert!(engine.execute("kernel.pointing", &epoch(1041.)).is_err());
+    assert!(engine.execute("kernel.pointing", &json!({"requestEtTdbSeconds":1025.125,"toleranceTicks":0.5,"expectedSourceSha256":pin})).is_err());
     let ask = |ticks: f64| json!({"encodedTicks":ticks,"expectedSourceSha256":pin});
     assert_eq!(engine.execute("kernel.pointing", &ask(4.)).unwrap()["found"], true);
     for input in [
@@ -381,9 +529,13 @@ fn pointing_source_is_immutable_and_traced_independently_of_orbit_sources() {
     }
     drop(_guard);
     let records = capture.0.lock().unwrap();
-    for name in
-        ["ephem::Type1Clock::into_ck_snapshot", "ephem::CkSnapshot::pointing_in", "engine::Engine::bind_pointing", "engine::cmd_kernel_pointing"]
-    {
+    for name in [
+        "ephem::Type1Clock::into_ck_snapshot",
+        "ephem::CkSnapshot::pointing_in",
+        "ephem::CkSnapshot::pointing_at_et",
+        "engine::Engine::bind_pointing",
+        "engine::cmd_kernel_pointing",
+    ] {
         for success in [true, false] {
             assert!(
                 records.iter().any(|(op, fields)| *op == "function.result"
@@ -458,4 +610,63 @@ fn cassini_ck_native_pointing_replays_endpoint_neighbors_through_read_only_mcp()
         }
     }
     assert_eq!(hits, 20);
+    // For each original endpoint, ask at its ET and the two adjacent
+    // binary64 epochs. The clock, not the endpoint label, supplies the tick.
+    let mut et_requests = Vec::new();
+    let mut cases = Vec::new();
+    for d in native.descriptors() {
+        for tick in d.encoded_ticks {
+            let center = clock.tick_to_et(tick).unwrap();
+            for bits in [center.to_bits() - 1, center.to_bits(), center.to_bits() + 1] {
+                let et = f64::from_bits(bits);
+                let decoded = clock.et_to_tick(et).unwrap();
+                let round_trip = clock.tick_to_et(decoded).unwrap();
+                for av in [false, true] {
+                    for tolerance in [0., 1.] {
+                        let expected = native.pointing_in(decoded, tolerance, av, 1).unwrap();
+                        // Nearby positive ET seconds have exact differences
+                        // (Sterbenz's lemma). Use the measured limit and then
+                        // the adjacent smaller value to test both outcomes.
+                        let hit = expected.map(|p| p.et_tdb_s);
+                        let limit = (round_trip - et).abs().max(hit.map_or(0., |v| (v - et).abs()));
+                        let mut params = json!({"expectedSourceSha256":source["sha256"],"requestEtTdbSeconds":et,
+                            "maxEtOffsetSeconds":limit,"requireRates":av,"toleranceTicks":tolerance});
+                        et_requests.push(call(et_requests.len() as u8 + 1, "kernel.pointing", params.clone()));
+                        cases.push(Some((et, decoded, round_trip, expected)));
+                        if limit > 0. {
+                            params["maxEtOffsetSeconds"] = json!(f64::from_bits(limit.to_bits() - 1));
+                            et_requests.push(call(et_requests.len() as u8 + 1, "kernel.pointing", params));
+                            cases.push(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let responses = invoke(&args, &et_requests);
+    let (mut accepted, mut hits, mut rejected, mut round_trip_shifts) = (0, 0, 0, 0);
+    assert_eq!(responses.len(), cases.len() + 1);
+    for (reply, case) in responses.iter().skip(1).zip(cases) {
+        let Some((et, decoded, round_trip, expected)) = case else {
+            assert!(reply["error"].is_object() || reply["result"]["isError"] == true);
+            rejected += 1;
+            continue;
+        };
+        let row = &reply["result"]["structuredContent"];
+        assert_eq!(row["requestEtTdbSeconds"], et);
+        assert_eq!(row["encodedTicks"], decoded);
+        assert_eq!(row["clockEtTdbSeconds"], round_trip);
+        assert_eq!(row["clockRoundTripSeconds"], round_trip - et);
+        assert_eq!(row["etOffsetSeconds"], json!(expected.map(|p| p.et_tdb_s - et)));
+        assert_eq!(row["etTdbSeconds"], json!(expected.map(|p| p.et_tdb_s)));
+        assert_eq!(row["matchedTicks"], json!(expected.map(|p| p.encoded_ticks)));
+        assert_eq!(row["referenceToInstrument"], json!(expected.map(|p| p.reference_to_instrument)));
+        assert_eq!(row["angularVelocityRadS"], json!(expected.and_then(|p| p.angular_velocity_rad_s)));
+        accepted += 1;
+        hits += usize::from(expected.is_some());
+        round_trip_shifts += usize::from(round_trip != et);
+    }
+    println!("Cassini ET accepted={accepted} hits={hits} limit rejections={rejected} clock offsets={round_trip_shifts}");
+    assert_eq!(accepted, 48);
+    assert!(hits > 0 && hits < accepted && rejected > 0);
 }

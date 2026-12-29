@@ -86,28 +86,55 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
         if !source.identity["sha256"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(expected)) {
             return Err(EngineError::StaleAnalysis);
         }
-        let tick = required_number(params, &["encodedTicks"])?;
-        if !tick.is_finite() || tick < 0. {
-            return Err(invalid_params("expected finite nonnegative encodedTicks"));
-        }
         let rates = optional_bool(params, "requireRates", false)?;
         let tolerance = optional_number(params, &["toleranceTicks"], 0.)?;
         let output = super::optional_kernel_integer(params, "outputFrame")?.unwrap_or(source.native_frame);
-        if tolerance < 0. || !(tick + tolerance).is_finite() {
-            return Err(invalid_params("expected a nonnegative toleranceTicks with finite bounds"));
+        if tolerance < 0. || !tolerance.is_finite() {
+            return Err(invalid_params("expected a nonnegative finite toleranceTicks"));
         }
-        let hit = source.snapshot.pointing_in(tick, tolerance, rates, output)?;
-        Ok(json!({"source":source.identity,"found":hit.is_some(),"encodedTicks":tick,"toleranceTicks":tolerance,
+        let (tick, hit, epoch) = match (params.get("encodedTicks"), params.get("requestEtTdbSeconds")) {
+            (Some(_), None) => {
+                if params.get("maxEtOffsetSeconds").is_some() {
+                    return Err(invalid_params("maxEtOffsetSeconds requires requestEtTdbSeconds"));
+                }
+                let tick = required_number(params, &["encodedTicks"])?;
+                if tick < 0. || !(tick + tolerance).is_finite() {
+                    return Err(invalid_params("expected nonnegative encodedTicks with finite bounds"));
+                }
+                (tick, source.snapshot.pointing_in(tick, tolerance, rates, output)?, None)
+            }
+            (None, Some(_)) => {
+                let et = required_number(params, &["requestEtTdbSeconds"])?;
+                let limit = optional_number(params, &["maxEtOffsetSeconds"], 0.)?;
+                if limit < 0. {
+                    return Err(invalid_params("expected nonnegative maxEtOffsetSeconds"));
+                }
+                let q = source.snapshot.pointing_at_et(et, tolerance, limit, rates, output)?;
+                (q.encoded_ticks, q.pointing, Some(q))
+            }
+            _ => return Err(invalid_params("supply exactly one of encodedTicks and requestEtTdbSeconds")),
+        };
+        let mut response = json!({"source":source.identity,"found":hit.is_some(),"encodedTicks":tick,"toleranceTicks":tolerance,
             "outputFrame":output,"matchedTicks":hit.map(|p|p.encoded_ticks),"tickOffset":hit.map(|p|p.tick_offset),
             "windowTicks":[tick-tolerance,tick+tolerance],"deltaExceedsTolerance":hit.map(|p|p.delta_exceeds_tolerance),
             "requireRates":rates,"etTdbSeconds":hit.map(|p|p.et_tdb_s),
             "referenceToInstrument":hit.map(|p|p.reference_to_instrument),
             "angularVelocityRadS":hit.and_then(|p|p.angular_velocity_rad_s),
-            "angularVelocityFrame":"reference","certified":false}))
+            "angularVelocityFrame":"reference","certified":false});
+        if let Some(q) = epoch {
+            response["requestEtTdbSeconds"] = json!(q.request_et_tdb_s);
+            response["clockEtTdbSeconds"] = json!(q.clock_et_tdb_s);
+            response["clockRoundTripSeconds"] = json!(q.clock_round_trip_s);
+            response["maxEtOffsetSeconds"] = json!(q.max_et_offset_s);
+            response["etOffsetSeconds"] = json!(q.et_offset_s);
+        }
+        Ok(response)
     })();
     stkcraft_trace::function_result("engine::cmd_kernel_pointing", || {
         json!({
             "input":{"source":engine.pointing.as_ref().map(|p|&p.identity),"encoded_ticks":params.get("encodedTicks").and_then(Value::as_f64),
+                "request_et_tdb_j2000_s":params.get("requestEtTdbSeconds").and_then(Value::as_f64),
+                "max_et_offset_s":params.get("maxEtOffsetSeconds").and_then(Value::as_f64),
                 "require_rates":params.get("requireRates").and_then(Value::as_bool),
                 "tolerance_ticks":params.get("toleranceTicks").and_then(Value::as_f64),
                 "output_frame":params.get("outputFrame").and_then(Value::as_f64)},

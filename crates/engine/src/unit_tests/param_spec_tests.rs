@@ -48,7 +48,10 @@ fn every_command_is_described_with_a_closed_object_schema() {
     let undescribed: Vec<&str> = engine.commands().iter().filter(|spec| spec.params.is_none()).map(|spec| spec.id).collect();
     assert!(undescribed.is_empty(), "{undescribed:?}");
     assert_eq!(engine.commands().len(), 69);
-    assert_eq!(params::required_keys(&engine.param_schema("kernel.pointing").unwrap()), ["expectedSourceSha256", "encodedTicks"]);
+    let schema = engine.param_schema("kernel.pointing").unwrap();
+    assert_eq!(params::required_keys(&schema), ["expectedSourceSha256"]);
+    assert_eq!(schema["oneOf"], json!([{"required":["encodedTicks"]},{"required":["requestEtTdbSeconds"]}]));
+    assert_eq!(schema["dependentRequired"]["maxEtOffsetSeconds"], json!(["requestEtTdbSeconds"]));
     assert_eq!(params::required_keys(&engine.param_schema("sensor.pointing").unwrap()), ["name"]);
     assert_eq!(params::required_keys(&engine.param_schema("eop.load").unwrap()), ["path", "sha256"]);
     for id in all_ids() {
