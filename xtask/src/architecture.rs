@@ -129,7 +129,7 @@ mod tests {
     fn only_the_verifier_can_consume_the_reviewed_proof_revision() {
         let names = BTreeMap::from([("xtask".into(), 6), ("high".into(), 4)]);
         let dep = json!({"name":"stkcraft-mathlib4","kind":null,"target":null,"rename":null,
-            "source":"git+https://github.com/spacelibres/STKCraft-MathLib4?rev=b67fa7d71c3d9affbc12aee6155659f6317b1977","req":"=0.1.11"});
+            "source":"git+https://github.com/spacelibres/STKCraft-MathLib4?rev=4f4099e121003a9ab5c938417606c39cb05d0466","req":"=0.1.12"});
         let mut metadata = fixture(dep);
         metadata["packages"][0]["name"] = json!("xtask");
         assert!(validate(&metadata, &names).is_ok());

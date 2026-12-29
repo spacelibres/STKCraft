@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2ek
+Updated 2026-12-29 · P2el
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -15,7 +15,7 @@ Desktop and WASM share object, timeline, camera and command semantics. A host ch
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | Civil time, leap seconds, scales and EOP time components | MIT 0.2.10. Gregorian day numbers, UTC ↔ TAI, leap data, offset lookup, leap-aware UT1 interpolation, implicit ET, inverse and rate are linked. The host retains its persisted origin and policy version |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/ce192d9c997a48811b4c30b39ee3c9d2d30d45fe) | Vector coordinates, body geometry and kernel evaluation | MIT 0.2.18. Spherical directions, WGS84, rotation matrix to quaternion conversion, selected SPK records and CK snapshots. Time-only consumers omit geometry |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | Atmosphere, magnetic fields, radiation models and coefficients | 0.1.65 includes LGPL and pins time 0.1.30. Atmosphere, internal field and historical spectra tested through a standalone MCP service. No direct linkage or exchange of internal epoch values across versions |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/b67fa7d71c3d9affbc12aee6155659f6317b1977) | Formula IDs, theorems, assumptions and evidence releases | 0.1.11 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/4f4099e121003a9ab5c938417606c39cb05d0466) | Formula IDs, theorems, assumptions and evidence releases | 0.1.12 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | Screening, covariance and collision risk | 0.1.237 is a repository reference only. Independent service. No source or linked dependency. Local Rust handoff requires per-pair authorization. No live transport |
 | Private identity and project service | Registration, authentication, recovery, grants, ownership and revision conflicts | Public clients consume authorized project operations. Keep passwords, personal data, private addresses and keys out of the public repository |
 
@@ -72,6 +72,10 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2el · Rounding on the finite binary64 grid
+
+F2 compiles the packed decoder from the pinned formula bundle before checking the eight binary64 declarations. Compare `providerPins.formal.binary64Sha256` with `modules.formal.binary64.sourceSha256` in MCP. G2 keeps the existing parser. H4 distinguishes exact rational certificates from decimal parsing and kernel accuracy. See [formal scope](formal-methods.md).
 
 ### P2ek · Mathematical conditions for planetary constants
 

@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.134] - 2026-12-29
+
+### Changes
+
+- P2el · 2026-12-29 · F2 / G2 / H4 · Pin MathLib4 0.1.12 and expose eight finite-grid declarations through assembly, MCP and the Skill. Compile the packed decoder before the geometry audit.
+
+### Migration
+
+- P2el · Refresh the formal revision, changelog and binary64Sha256. Existing projects, GeoCalc 0.2.18 and numerical policy remain unchanged.
+
+### Validation
+
+- P2el · Reproduced the missing proof and metadata checks. Lean checked 293 supplied rational and word pairs in a separate run. The integer checker rejected 19 differing candidates.
+
+### Limitations
+
+- P2el · Decimal extraction, overflow handling, Rust correspondence and physical accuracy remain unproved. No new complete algorithm proof or STK measurement.
+
 ## [0.1.133] - 2026-12-29
 
 ### Changes

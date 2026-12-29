@@ -41,9 +41,9 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.11";
+    pub const VERSION: &str = "0.1.12";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "b67fa7d71c3d9affbc12aee6155659f6317b1977";
+    pub const REVISION: &str = "4f4099e121003a9ab5c938417606c39cb05d0466";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
@@ -52,6 +52,17 @@ pub mod formal {
     pub const CK_WINDOW_SHA256: &str = "58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34";
     pub const CK_HISTORY_SHA256: &str = "42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9";
     pub const PCK_CONSTANTS_SHA256: &str = "fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a";
+    pub const BINARY64_SHA256: &str = "5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882";
+    pub const BINARY64_THEOREMS: [&str; 8] = [
+        "Stkcraft.GeoCalc.binary64_step",
+        "Stkcraft.GeoCalc.binary64_order",
+        "Stkcraft.GeoCalc.binary64_parity",
+        "Stkcraft.GeoCalc.binary64_distance",
+        "Stkcraft.GeoCalc.binary64_rounding",
+        "Stkcraft.GeoCalc.binary64_unique",
+        "Stkcraft.GeoCalc.binary64_exists",
+        "Stkcraft.GeoCalc.binary64_certificate",
+    ];
     pub const PCK_CONSTANTS_THEOREMS: [&str; 7] = [
         "Stkcraft.GeoCalc.pck_gm",
         "Stkcraft.GeoCalc.pck_radii",
@@ -129,7 +140,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "0c77e81ec19380cb8a6321f09f36cdf5bafa475ccc43dcbbf6370bc628154842"),
+        ("formal", "STKCraft-MathLib4", "2e54633b9a02821933301631295a519e116097ee46d53f1da65c086beb2b3a6c"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -147,7 +158,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ek",
+        "planRevision":"P2el",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -326,7 +337,12 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "binary64":{"sourceSha256":formal::BINARY64_SHA256,"theorems":formal::BINARY64_THEOREMS,
+                "source":"formal/GeoCalc/Binary64.lean","importsBundleSha256":formal::BUNDLE_SHA256,
+                "scope":"nearestEvenOnNonnegativeFiniteGrid","overflowToInfinityProved":false,
+                "decimalConversionProved":false,"rustCorrespondence":"unverified","certified":false},
             "pckConstants":{"sourceSha256":formal::PCK_CONSTANTS_SHA256,"theorems":formal::PCK_CONSTANTS_THEOREMS,
+                "gridProof":"modules.formal.binary64",
                 "source":"formal/GeoCalc/PckConstants.lean","scope":"arityPositivityDistanceNearestAndParity",
                 "requiresFiniteDecoding":true,"requiresStrictlyIncreasingGrid":true,
                 "decimalConversionProved":false,"rustCorrespondence":"unverified","certified":false},
