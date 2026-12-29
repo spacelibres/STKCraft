@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Opt-in token capture for the local proof tool only.
+pck-evidence = []
+
 [dependencies]
 stkcraft-modules = { workspace = true, features = ["geometry"] }
 stkcraft-math.workspace = true

@@ -81,6 +81,7 @@ mod kepler;
 mod offset;
 mod ordinal;
 mod partition;
+mod pck;
 mod timeline;
 
 fn source(root: &Path, path: &str) -> Result<String> {
@@ -452,10 +453,11 @@ fn verify(
     rows: &mut [ScopedProof],
     requests: &mut [kepler::Proposal],
     timelines: &mut [timeline::Proposal],
+    pck: Option<&pck::Batch>,
 ) -> Result<Vec<String>> {
     audited!(
         "verify",
-        serde_json::json!({"timelines":timelines.len(),"count":rows.len(),"requests":requests.len(),"mathlib":MATHLIB_REV,"source_count":library.len()}),
+        serde_json::json!({"timelines":timelines.len(),"count":rows.len(),"requests":requests.len(),"mathlib":MATHLIB_REV,"source_count":library.len(),"pck":pck.is_some()}),
         {
             let build = bundle::stage(&root.join("target"), library)?;
             let formal = build.join("formal");
@@ -555,21 +557,30 @@ fn verify(
                     // Never run extra proof files from a supplied formula root.
                     // Each immutable geometry source is checked before and after Lean.
                     use std::io::{Read, Write};
+                    let geo = build.join("GeoCalc");
+                    fs::create_dir(&geo)?;
+                    let compiler = || {
+                        let mut command = Command::new(&lean);
+                        command.current_dir(&formal).env("LEAN_PATH", &path).args(["-j2", "-DwarningAsError=true"]);
+                        command
+                    };
                     for input in geometry_proofs::INPUTS {
-                        let source = build.join(input.file);
+                        let source = geo.join(input.file);
                         input.check(input.bytes)?;
                         fs::File::create_new(&source)?.write_all(input.bytes)?;
-                        let out = Command::new(&lean)
-                            .current_dir(&formal)
-                            .env("LEAN_PATH", &path)
-                            .args(["-j2", "-DwarningAsError=true"])
-                            .arg(&source)
-                            .output()?;
+                        let mut check = compiler();
+                        if input.file == "Binary64.lean" || (input.file == "Decimal64.lean" && pck.is_some()) {
+                            check.arg("-R").arg(&build).arg("-o").arg(source.with_extension("olean"));
+                        }
+                        let out = check.arg(&source).output()?;
                         let mut staged = Vec::new();
                         fs::File::open(&source)?.take(input.bytes.len() as u64 + 1).read_to_end(&mut staged)?;
                         input.check(&staged)?;
                         ensure!(out.status.success() && out.stderr.is_empty(), "Lean failed for {}", input.file);
                         input.audit(std::str::from_utf8(&out.stdout)?)?;
+                    }
+                    if let Some(batch) = pck {
+                        batch.check(&mut compiler())?;
                     }
                     cmd.arg(&file);
                 } else {
@@ -652,14 +663,17 @@ pub fn run(args: &[String]) -> super::Result<()> {
     let extrema = args.first().is_some_and(|flag| flag == "--extrema");
     let partition_only = args.first().is_some_and(|flag| flag == "--partition");
     let export = args.first().is_some_and(|flag| flag == "--export-bundle");
-    audited!("run", serde_json::json!({"provider":provider.is_some(),"export":export,"write":args==["--write-evidence"],"partition":partition_only,"groups":groups,"extrema":extrema,"gap_extrema":gap_extrema,"timeline":args.first().is_some_and(|v|v=="--timeline")}), {
+    audited!("run", serde_json::json!({"provider":provider.is_some(),"pck":args.first().is_some_and(|v|v=="--pck"),"export":export,"write":args==["--write-evidence"],"partition":partition_only,"groups":groups,"extrema":extrema,"gap_extrema":gap_extrema,"timeline":args.first().is_some_and(|v|v=="--timeline")}), {
         ensure!(provider.is_none_or(|p| p.is_dir() && args != ["--write-evidence"]), "a proof provider must be a directory and cannot replace host evidence");
+        let pck_args = args.strip_prefix(&[String::from("--pck")]);
+        let pck = pck_args.map(pck::Batch::load).transpose()?;
         let mut timelines=Vec::new();
         let mut grouping=None;
         let mut requests=match args {
             []=>vec![],
             [flag] if flag=="--write-evidence"=>vec![],
             [_,_] if export=>vec![],
+            _ if pck.is_some()=>vec![],
             [flag,values @ ..] if flag=="--kepler"=>kepler::requests(values)?,
             [flag,values @ ..] if flag=="--timeline" || partition_only=>{timelines=timeline::requests(values,if partition_only {timeline::Scope::Partition} else {timeline::Scope::Timeline},None)?;vec![]},
             [_,values @ ..] if gap_extrema=>{timelines=timeline::requests(values,timeline::Scope::GapExtrema,None)?;vec![]},
@@ -669,7 +683,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
                 timelines=timeline::requests(values,timeline::Scope::Timeline,grouping)?;
                 vec![]
             },
-            _=>anyhow::bail!("usage: cargo xtask lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --extrema <file> <sha256> ... | --gap-extrema <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]"),
+            _=>anyhow::bail!("usage: cargo xtask lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --pck <file> <sha256> ... | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --extrema <file> <sha256> ... | --gap-extrema <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]"),
         };
         let root = super::repo_root();
         let load = || match provider {
@@ -682,7 +696,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
             require_reviewed(&rows,&stkcraft_mathlib::evidence::records()?)?;
         }
         let binding=interval::inputs(&root)?;
-        let model_axioms=verify(&root,&library,&mut rows,&mut requests,&mut timelines)?;
+        let model_axioms=verify(&root,&library,&mut rows,&mut requests,&mut timelines,pck.as_ref())?;
         ensure!(binding==interval::inputs(&root)?,"interval proof inputs changed during verification");
         let mut snapshot = rows.clone();
         for row in &mut snapshot {
@@ -699,6 +713,10 @@ pub fn run(args: &[String]) -> super::Result<()> {
         } else {
             fs::write(root.join(FILE), json)?;
             fs::write(root.join(interval::FILE),model)?;
+        }
+        if let (Some(batch), Some(inputs)) = (&pck, pck_args) {
+            println!("{}",serde_json::to_string(&batch.report(inputs)?)?);
+            return Ok(());
         }
         if let [flag,path] = args && flag=="--export-bundle" {
             let pin = bundle::write(Path::new(path),&library,&snapshot)?;
