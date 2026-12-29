@@ -928,8 +928,15 @@ mod tests {
         assert_eq!(layout["rustCorrespondence"], "unverified");
         assert_eq!(layout["pointingAccuracy"], "unverified");
         assert!(WORKFLOW_SKILL.contains("modules.formal.ckLayout"));
-        assert_eq!(provider["version"], "0.1.9");
-        assert_eq!(provider["revision"], "e674705449358f94271885decc5628260205d15f");
+        let history = &provider["ckHistory"];
+        assert_eq!(history["sourceSha256"], "42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9");
+        assert_eq!(history["theorems"].as_array().unwrap().len(), 8);
+        assert_eq!(history["theorems"][2], "Stkcraft.GeoCalc.ck_batch_reset");
+        assert_eq!(history["nativeHistoryIndependent"], false);
+        assert_eq!(history["certified"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.formal.ckHistory"));
+        assert_eq!(provider["version"], "0.1.10");
+        assert_eq!(provider["revision"], "431791aaff4b02b54c952f4a94af7b75faf0172a");
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));

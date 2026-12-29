@@ -41,15 +41,26 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.9";
+    pub const VERSION: &str = "0.1.10";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "e674705449358f94271885decc5628260205d15f";
+    pub const REVISION: &str = "431791aaff4b02b54c952f4a94af7b75faf0172a";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
     pub const CK_LAYOUT_SHA256: &str = "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9";
     pub const QUATERNION_SHA256: &str = "b9a06fb6656fea23c857d748386ccd841580ac5118e6d78a57fa2cc2bc6ce97a";
     pub const CK_WINDOW_SHA256: &str = "58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34";
+    pub const CK_HISTORY_SHA256: &str = "42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9";
+    pub const CK_HISTORY_THEOREMS: [&str; 8] = [
+        "Stkcraft.GeoCalc.ck_scan_miss",
+        "Stkcraft.GeoCalc.ck_scan_priority",
+        "Stkcraft.GeoCalc.ck_batch_reset",
+        "Stkcraft.GeoCalc.ck_batch_reverse",
+        "Stkcraft.GeoCalc.ck_gap_earlier",
+        "Stkcraft.GeoCalc.ck_gap_later",
+        "Stkcraft.GeoCalc.ck_rate_change",
+        "Stkcraft.GeoCalc.ck_rate_agree",
+    ];
     pub const CK_WINDOW_THEOREMS: [&str; 12] = [
         "Stkcraft.GeoCalc.ck_window",
         "Stkcraft.GeoCalc.ck_exact",
@@ -108,7 +119,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "ad6abaf7146a99c48ce6f5dfb5f6effad917312b44b2360b46a8f5f8527dbdd9"),
+        ("formal", "STKCraft-MathLib4", "079b86d763074c8f37f7be31479d4d4f4a8257c77dfee785bba29ff793cf94b1"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -126,7 +137,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2eg",
+        "planRevision":"P2eh",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -295,6 +306,9 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "ckHistory":{"sourceSha256":formal::CK_HISTORY_SHA256,"theorems":formal::CK_HISTORY_THEOREMS,
+                "scope":"orderedSearchResetAndFixedDerivative","nativeHistoryIndependent":false,
+                "rustCorrespondence":"unverified","certified":false},
             "ckWindow":{"sourceSha256":formal::CK_WINDOW_SHA256,"theorems":formal::CK_WINDOW_THEOREMS,
                 "scope":"realWindowsEpochBoundsAndTwoIntegerWitnesses","rustCorrespondence":"unverified",
                 "generalRounding":"unverified","certified":false},

@@ -2238,3 +2238,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reverse the two interleaved time domains per instrument on new readers. Preserve native rates and original reference files.
 2. Repeat with two fresh readers in lockstep. Compare every accepted output byte for byte and require stale_analysis for every observed change. Test missing results, malformed pins and changed limits.
 3. Recheck the private project allowlist, both web builds and the shared Skill. No new project or file access.
+
+### P2eh · G2 / F2 / H4 · CK history assumptions
+
+1. Freeze CK6 gap and overlapping CK1 regressions. Compare native order and fresh-reader behavior separately with identical input bytes.
+2. Check eight scoped reports and exact axiom sets from the new artifact. Require the reviewed digest in assembly, MCP and private project catalogs.
+3. Preserve the published reader and the result pin until an independent-mode package is available and approved for the host.

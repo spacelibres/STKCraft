@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.130] - 2026-12-29
+
+### Changes
+
+- P2eh · 2026-12-29 · G2 / F2 / H4 · Pin eight independent CK query results in MathLib4 0.1.10 for priority, batch reversal under reset, gap endpoints and clock-rate sensitivity with a fixed derivative.
+
+### Migration
+
+- P2eh · Keep commands and saved projects unchanged. Update proof version, revision, source and changelog digests together. The host still uses released GeoCalc 0.2.18.
+
+### Validation
+
+- P2eh · Reproduce the previous rejection of smaller axiom sets. Match the audited set per theorem. Test wrong pins, order, missing entries, duplicates and unapproved axioms.
+
+### Limitations
+
+- P2eh · The current native sequence does not satisfy the reset assumption. Keep result pins and refuse changed replays. No complete implementation proof or STK measurement.
+
 ## [0.1.129] - 2026-12-29
 
 ### Changes

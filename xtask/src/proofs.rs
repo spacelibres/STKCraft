@@ -770,7 +770,8 @@ pub fn run(args: &[String]) -> super::Result<()> {
         println!(
             "Lean {LEAN_VERSION}, mathlib {MATHLIB_REV}: {} scoped theorems plus Stkcraft.timeline_group, {}, Stkcraft.interval_u128, Stkcraft.timeline_partition, Stkcraft.duration_selection, Stkcraft.ordinal_selection, Stkcraft.ordinal_partition, Stkcraft.gap_groups, Stkcraft.pair_difference, Stkcraft.pair_touch, Stkcraft.fixed_time_offset, Stkcraft.interval_extrema and Stkcraft.gap_extrema checked with axiom audit. {} exact output certificate(s). Whole algorithms remain unproved.",
             rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter().chain(stkcraft_modules::formal::CK_LAYOUT_THEOREMS)
-                .chain(stkcraft_modules::formal::QUATERNION_THEOREMS).chain(stkcraft_modules::formal::CK_WINDOW_THEOREMS).collect::<Vec<_>>().join(", "),
+                .chain(stkcraft_modules::formal::QUATERNION_THEOREMS).chain(stkcraft_modules::formal::CK_WINDOW_THEOREMS)
+                .chain(stkcraft_modules::formal::CK_HISTORY_THEOREMS).collect::<Vec<_>>().join(", "),
             rows.iter().map(|r|usize::from(r.certified_output.is_some())+r.additional_outputs.len()).sum::<usize>()
         );
         Ok(())
