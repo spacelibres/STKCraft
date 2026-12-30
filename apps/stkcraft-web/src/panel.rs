@@ -21,6 +21,8 @@ macro_rules! glyph {
     };
 }
 
+#[path = "chain.rs"]
+pub(crate) mod chain;
 #[path = "difference.rs"]
 mod difference;
 #[path = "duration.rs"]
@@ -38,6 +40,11 @@ pub(super) const PLAY: &str = glyph!("play");
 
 #[derive(Default)]
 pub struct View {
+    // A saved timeline and a Chain can share a name. Only the catalog position
+    // chooses the command. Never infer it from names or response fields.
+    pub(crate) chains: std::collections::BTreeMap<usize, stkcraft_scenario::chain::Chain>,
+    pub(crate) route_options: chain::Options,
+    pub(crate) route: Option<chain::Display>,
     pub(crate) space: workspace::Workspace,
     pub brand: bool,
     pub scene: Value,
@@ -123,6 +130,19 @@ impl View {
         let requested = indexed.is_some();
         let result = (|| {
             let view = self.views.get(self.pick)?;
+            if let Some(c) = self.chains.get(&self.pick) {
+                if requested || self.minimum != 0 {
+                    return None;
+                }
+                let params = self.route_options.request(&c.name)?;
+                let properties = schema.get("properties")?;
+                for (key, value) in params.as_object()? {
+                    if properties.get(key)?.get("type")? != if value.is_boolean() { "boolean" } else { "string" } {
+                        return None;
+                    }
+                }
+                return Some(params);
+            }
             let mut params = json!({"name":view.get("name")?.as_str()?});
             if self.minimum > 0 {
                 let (anchor, n) = common(view)?;
@@ -217,7 +237,7 @@ impl View {
                     || current.expected != request.expected
                     || current.method != request.method
                     || current.protocol_version != request.protocol_version
-            }) || request.method != "timeline.compute"
+            }) || request.method != self.compute_method()
                 || request.protocol_version != PROTOCOL_VERSION
                 || Some(&request.expected) != self.snapshot.as_ref()
                 || params.get("name") != view.get("name")
@@ -244,6 +264,11 @@ impl View {
                 return Err(Protocol);
             }
             let mut model = Timeline::parse(&data, view, &self.scene, &request.expected, minimum).ok_or(Protocol)?;
+            let route = match self.chains.get(&self.pick) {
+                Some(c) => Some(self.route_options.checked(c, params, &data, self.route.as_ref()).ok_or(Protocol)?),
+                None if data.get("chain").is_some() => return Err(Protocol),
+                None => None,
+            };
             // The parent lanes remain complete. Never accept a selection
             // from another query, even if both requests share the same view.
             let applied = duration::Choice::checked(params).ok_or(Protocol)?;
@@ -311,6 +336,7 @@ impl View {
             }
             let page = model.cursor_row().ok_or(Protocol)?.0;
             self.clear();
+            self.route = route;
             self.schedule = schedule;
             self.duration.applied = applied;
             self.page = page;
@@ -342,6 +368,12 @@ impl View {
             && self.bytes.len() <= MAX_RESPONSE_BYTES
             && self.digest.len() == 64
             && self.accepted.as_ref().is_some_and(|r| {
+                if self.snapshot.as_ref() != Some(&r.expected)
+                    || r.method != self.compute_method()
+                    || self.views.get(self.pick) != self.data.get("view")
+                {
+                    return false;
+                }
                 let Ok((pair, offset)) = source_queries(&r.params) else { return false };
                 let gaps = self.data.pointer("/intervalReport/gapExtrema").is_some();
                 let extrema = self.data.pointer("/intervalReport/intervalExtrema").is_some();
@@ -376,6 +408,7 @@ impl View {
     }
 
     pub fn clear(&mut self) {
+        self.route = None;
         self.model = None;
         self.space.selected = None;
         self.space.frame = None;
@@ -405,7 +438,8 @@ impl View {
         let mut options = String::new();
         for (i, v) in self.views.iter().enumerate() {
             let selected = if i == self.pick { "selected" } else { "" };
-            options.push_str(&format!(r#"<option value="{i}" {selected}>{}</option>"#, label(&v["name"])));
+            let prefix = if self.chains.contains_key(&i) { "链路 · " } else { "" };
+            options.push_str(&format!(r#"<option value="{i}" {selected}>{prefix}{}</option>"#, label(&v["name"])));
         }
         let connected = if self.snapshot.is_some() && !self.failed { "connected" } else { "" };
         let state = if self.snapshot.is_some() { "只读会话" } else { "未连接" };
@@ -424,7 +458,9 @@ impl View {
         let theme = if self.dark { glyph!("sun") } else { glyph!("moon") };
         let reload = glyph!("ui-refresh");
         let mut compare = String::new();
-        if let Some((_, n)) = self.views.get(self.pick).and_then(common) {
+        if !self.chains.contains_key(&self.pick)
+            && let Some((_, n)) = self.views.get(self.pick).and_then(common)
+        {
             compare = format!(r#"<select id="minimum" aria-label="同时可见条件" {lock}><option value="0">仅按轨道</option>"#);
             for count in 2..=n {
                 let sel = if self.minimum == count as u64 { "selected" } else { "" };
@@ -443,7 +479,7 @@ impl View {
         let error = if self.failed { "error" } else { "" };
         let output = format!(
             r#"<header><div class="wrap nav">{mark}<strong>STKCraft</strong><span class="crumb" title="{dates}">{name}</span>
-        <div class="orbit"></div><div class="controls"><select aria-label="已保存时间轴" id="view" {lock}>{options}</select>{compare}{action}</div><div class="connection {connected}">{state}</div><button data-cmd="theme" aria-label="切换至{mode}" title="切换至{mode}">{theme}</button>
+        <div class="orbit"></div><div class="controls"><select aria-label="已保存时间轴与链路" id="view" {lock}>{options}</select>{compare}{action}</div><div class="connection {connected}">{state}</div><button data-cmd="theme" aria-label="切换至{mode}" title="切换至{mode}">{theme}</button>
         <button data-cmd="refresh" {refresh} aria-label="刷新会话" title="刷新会话">{reload}</button></div></header>
         <div role="status" class="wrap notice {error}">{status}</div>"#
         );
@@ -459,6 +495,7 @@ impl View {
                     value.as_u64().map(|id| self.names.get(&id).map(|v| escape(v)).unwrap_or_else(|| format!("#{id}"))).unwrap_or_default()
                 };
                 out.push_str(r#"<section class="wrap board preview"><div class="bar">已保存的轨道<small>尚无计算结果</small></div>"#);
+                out.push_str(&self.chain_controls());
                 for (i, t) in rows.iter().enumerate() {
                     let color = t["swatch"].as_u64().filter(|v| *v < 8).unwrap_or(0);
                     let (from, to) = (name(&t["fromId"]), name(&t["toId"]));
@@ -491,9 +528,11 @@ impl View {
                 _ => {}
             }
         }
-        let (filter, editor) = self.duration.controls();
-        let (toggle, comparison) = self.pair_controls(m);
-        let (schedule_button, schedule_bar) = self.schedule_controls(m);
+        let chain = self.route.is_some();
+        let (filter, editor) = if chain { Default::default() } else { self.duration.controls() };
+        let routing = self.chain_controls();
+        let (toggle, comparison) = if chain { Default::default() } else { self.pair_controls(m) };
+        let (schedule_button, schedule_bar) = if chain { Default::default() } else { self.schedule_controls(m) };
         let zoom = 1u32.checked_shl(m.zoom.into()).unwrap_or(1);
         let derived = m.selected >= m.tracks.len();
         let up = if derived || m.order.first() == Some(&m.selected) { "disabled" } else { "" };
@@ -512,7 +551,7 @@ impl View {
         <button id="play" data-cmd="play" class="play" aria-label="{play_tip}" title="{play_tip} · 同步三维视图">{play}</button>
         <button data-cmd="next" aria-label="下一窗口" title="下一窗口">{next}</button>
         <strong id="time">{:.4}</strong><small>TAI min</small></div>
-        <div class="tools">{filter}{toggle}{schedule_button}
+        {routing}<div class="tools">{filter}{toggle}{schedule_button}
         <button data-cmd="up" aria-label="上移所选轨道" title="上移所选轨道" {up}>{up_icon}</button>
         <button data-cmd="down" aria-label="下移所选轨道" title="下移所选轨道" {down}>{down_icon}</button>
         <button data-cmd="compact" title="{density}轨道" aria-label="{density}轨道">{density_icon}</button>
@@ -527,6 +566,11 @@ impl View {
             out.push_str(&format!(r#"<span style="left:{}%">{number}</span>"#, f64::from(k) * 12.5));
         }
         out.push_str("</div></div><div class=\"tracks-scroll\"><div class=\"lanes\">");
+        // The dock can initially show only a few rows. Put the requested
+        // end-to-end result above its individual connections.
+        if let Some(route) = &self.route {
+            route.lanes(&mut out, m);
+        }
         for &i in &m.order {
             let Some(t) = m.tracks.get(i) else { continue };
             let selected = if i == m.selected { "chosen" } else { "" };
@@ -560,12 +604,19 @@ impl View {
         {
             s.lane(&mut out, m, width, self.busy || self.pending.is_some());
         }
-        lanes::results(&mut out, m, width);
+        if let Some(route) = &self.route {
+            let r = route.playback.route();
+            duration = format!("{:.2}", r.coverage.any.total_seconds / 60.);
+            compare = format!("{} 次连续切换", r.handovers);
+        } else {
+            lanes::results(&mut out, m, width);
+        }
+        let coverage = if chain { "完整链路" } else { "可见并集" };
         let ratio = (m.cursor - m.left) / width;
         out.push_str(&format!(
             r#"<div class="guide"><i id="line" style="left:{:.7}%"></i></div></div></div>
         <div class="scrub"><span>浏览时段</span><input id="position" type="range" min="0" max="1000000" value="{:.0}" aria-label="移动时间游标"></div>
-        <div class="totals"><span>{} 条轨道　<b>{total}</b> 个窗口</span><span>可见并集　<b>{duration}</b> min</span><span>{compare}</span>
+        <div class="totals"><span>{} 条轨道　<b>{total}</b> 个窗口</span><span>{coverage}　<b>{duration}</b> min</span><span>{compare}</span>
         <span class="caption">{caption}</span></div></section>"#,
             ratio * 100.,
             (m.cursor - m.start) / (m.stop - m.start) * 1e6,

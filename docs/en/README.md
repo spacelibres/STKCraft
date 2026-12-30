@@ -21,6 +21,10 @@
 
 [![Live ISS links in 3D with matching property markers and the selected sampled path on the timeline](../screenshots/en-chain.png)](../screenshots/en-chain.png)
 
+**Web playback** Open an authorized project, select a saved Chain, then compute. Toggle any result lane to change the links on the globe or click a clip to seek. Closing the floating timeline keeps the scene running. This Chinese interface capture uses a local test session.
+
+[![The web workspace showing live ISS relay links above the complete, continuous and 300-second sampled lanes](../screenshots/web-chain.png)](../screenshots/web-chain.png)
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |
@@ -31,7 +35,7 @@ West and East are synthetic ground stations at 30° N, height 0 km, at 10° E an
 
 The 300-second step makes the sampling effect visible. Choose **Include path boundaries** beside the step to increase the sample count from 23 to 27. Both missed coverage and expired display fall to zero in this example. The orbital model and the one-second link solver tolerance are unchanged.
 
-Select any image for the full resolution. These desktop captures use the demo scenario with historical orbital elements. The constellation and chain views show the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
+Select any image for the full resolution. These desktop and web captures use historical orbital elements. The constellation and chain views use zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
 
 ### Integration and versions
 
@@ -109,7 +113,7 @@ Astrogator, Coverage, RF and later modules remain for later versions. The full s
 | ArtCraft suite | launcher catalog/desktop entries/file-type registration; read-only discovery and user-triggered cross-app calls (MCP/control channel), deepened in V0.2 |
 
 **Not in V0.1.0**: Astrogator (maneuvers/target solving), Coverage, RF/communications and Radar, EOIR, Missile,
-rendezvous and conjunction, OD orbit determination, Chains, STK Engine/COM/Python API, terrain/imagery libraries,
+rendezvous and conjunction, OD orbit determination, full Chains support, STK Engine/COM/Python API, terrain/imagery libraries,
 plugin SDK, STK Connect compatibility, full localization (DSK shape kernels also remain later). The version ladder is
 in [docs/roadmap.md](docs-roadmap.md#version-ladder).
 

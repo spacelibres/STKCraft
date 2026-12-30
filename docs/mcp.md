@@ -2,9 +2,19 @@
 
 # STKCraft MCP server
 
-## 工程会话 · 0.1.132
+## 工程会话 · 0.1.149
 
-选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
+选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 13 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
+
+## chain.access
+
+先检查所选工程修订的 `tools/list`。如有授权，普通查询与任务调用均使用 `object.list` 返回的准确链路名。新建和编辑链路仍限本地。以下参数用于合成工程。
+
+```json
+{"name":"Relay","durationOrder":"shortest","includeTransitions":true,"sampleStepNs":"300000000000","includeStrandEdges":true,"cursorOffsetNs":"6040000000000"}
+```
+
+仅 `name` 必填。指定采样或时刻帧时需提供 `durationOrder`，可选 `longest` 或 `shortest`。纳秒值使用十进制字符串。网格从分析起点开始，游标相对场景历元按 TAI 计。补入路径边界需先指定采样步长。核对 `chain.complete`、`chain.gaps` 和 `chain.strands`，连接编号从 1 起，对应 `view.tracks`。将 `chain.frame` 映射到场景前核对来源、上下文和修订。过期采样路径不画活动连线。工程修订变化后丢弃旧结果。
 
 ## constellation.access
 
@@ -224,7 +234,7 @@ P2en 将 `modules.geometry.textPck` 的 `provider`、`profile`、`evidence` 和 
 
 调用 `knowledge.skill`，参数为 `{"id":"Facility","includeSchemas":true}`。先检查状态，只有可用类型才列出操作。每项命令的 `inputSchema` 直接来自引擎，必填条件按具体命令读取，条件依赖还要看约束。对象属性汇总了多个操作的输入。仅调用与当前 `tools/list` 交集中的获准方法，目录本身不授予执行权限。
 
-可编辑实例包含卫星、设施、目标、传感器和星座。场景是容器，可见性是计算。区域目标和链路为规划项。覆盖、行星和恒星为占位项。天体目录和星空显示不提供对应实例的编辑能力。传感器状态继承挂载对象，星下点查询支持场址与地球卫星。场址高度为相对于属主参考椭球的 km。可见性时间偏移为 TAI 分钟，步长与细化容差为秒。实际实例属性由引擎 `object.info` 提供，需核对当前入口是否开放。
+可编辑实例包含卫星、设施、目标、传感器、星座和链路。场景是容器，可见性是计算。区域目标为规划项。覆盖、行星和恒星为占位项。天体目录和星空显示不提供对应实例的编辑能力。传感器状态继承挂载对象，星下点查询支持场址与地球卫星。场址高度为相对于属主参考椭球的 km。可见性时间偏移为 TAI 分钟，步长与细化容差为秒。实际实例属性由引擎 `object.info` 提供，需核对当前入口是否开放。
 
 ### 核对地固系姿态
 

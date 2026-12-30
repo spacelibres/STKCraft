@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.149] - 2026-12-30
+
+### Changes
+
+- P2ew · 2026-12-30 · F15 / H4 / I2 · Compute saved Chains on an authorized project. Switch complete, continuous and sampled paths between the layered timeline and the 3D scene. Both clients share the report projection.
+
+### Migration
+
+- P2ew · No change to project storage. The read-only project query set grows from 12 to 13 with chain.access. The paired host still checks the account and revision. Browsers retain node filtering on older hosts without this capability.
+
+### Validation
+
+- P2ew · Reproduced a missing standalone Chain view and missing server task on 0.1.148. Checked same-name views, corrupt projections, expiry, handovers, track reordering and 1014 frame comparisons between clients. Exercised a local test session in Chrome at four viewport sizes. Verified lane toggling, seeking and closing the timeline. Two independent builds produced identical WASM, loader and icon files. Negotiating an older MCP version clears task support.
+
+### Limitations
+
+- P2ew · The browser requires both anchors in view and is read-only. Editing remains local. Event accuracy and numeric parity with STK remain unverified.
+
 ## [0.1.148] - 2026-12-30
 
 ### Changes

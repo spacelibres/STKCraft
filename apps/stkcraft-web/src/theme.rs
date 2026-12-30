@@ -343,6 +343,17 @@ summary{color:var(--primary);margin-bottom:8px}
 #earth:active{cursor:grabbing}
 #anchors,.beam{pointer-events:none}
 .beam{stroke:var(--sun);stroke-width:2}
+.beam.chain{stroke:var(--track,#70dabb)}
+.chain-bar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:4px 10px;background:var(--night);border-top:1px solid var(--rule)}
+.chain-bar label{display:inline-flex;align-items:center;gap:5px;font-size:12px}
+.chain-bar input{width:76px;padding:3px 6px;border:1px solid var(--rule);background:transparent;border-radius:4px;color:inherit;font:13px Consolas,monospace}
+.chain-bar button[aria-pressed=true],.chain button.head[aria-pressed=true]{background:#192e43;color:#86c5ff}
+#app .row.chain button.head{display:flex;align-items:center;width:100%;height:auto;padding:0 12px 0 18px;gap:8px;justify-content:flex-start;min-width:0}
+.chain button.head svg{flex:none}
+.chain button.head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chain button.head small{margin-left:auto}
+.chain .lane .clip{color:#0d1721;font:bold 12px Consolas,monospace;overflow:hidden;white-space:nowrap;text-align:left;text-indent:4px}
+.chain .expired{position:absolute;inset:0 0 0 auto;background:repeating-linear-gradient(120deg,#ff8684 0 3px,#7d2836 3px 6px)}
 #app button.pin{position:absolute;transform:translate(-50%,-50%);width:15px;height:15px;padding:0;pointer-events:auto;border-radius:100%;border:2px solid #0d1721;color:#09131e;background:#70dabb;box-shadow:0 0 0 1px #fcfdfe;overflow:visible}
 #app .pin[data-orbit=true]{width:24px;height:24px;background:#fcfdfe}
 #app .pin[aria-pressed=true],#app .pin:hover{z-index:2;background:var(--sun);box-shadow:0 0 0 2px #f4f76480}
@@ -452,5 +463,45 @@ summary{color:var(--primary);margin-bottom:8px}
 }
 @media(max-width:540px) and (max-height:720px){
  .work .camera{top:156px}
+}
+.bar .chain-bar{border:0;padding:0;flex-wrap:nowrap;min-width:0;gap:4px}
+.work .tracks-scroll .row.chain{min-height:32px}
+.work .board .tracks-scroll .chain .clip{top:5px;bottom:5px}
+.work .compact .tracks-scroll .row.chain{min-height:28px}
+.work .board:has(.chain-bar) .totals{flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+@media(max-height:900px){
+ .work .board:has(.chain-bar) .totals{display:none}
+ .work .board:has(.chain-bar) .scrub{height:22px}
+}
+@media(min-width:631px) and (max-height:800px){
+ .work .tracks-scroll .row.chain{min-height:28px}
+}
+@media(max-width:1170px){
+ .bar .chain-bar small{max-width:128px;line-height:15px}
+ .work .bar:has(.chain-bar) .tools,.work .bar:has(.chain-bar) .player{gap:2px}
+}
+@media(max-width:970px){
+ .bar .chain-bar small{display:none}
+}
+@media(max-width:820px){
+ .work .bar:has(.chain-bar){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
+ .work .bar:has(.chain-bar) .tools{grid-area:1/2;flex-wrap:nowrap}
+ .bar .chain-bar{grid-column:1/-1}
+ .bar .chain-bar small{display:inline;max-width:none}
+}
+@media(max-width:630px){
+ .work .bar:has(.chain-bar){grid-template-columns:auto minmax(0,1fr);padding:3px 0 3px 6px}
+ .work .bar:has(.chain-bar) .player{width:auto}
+ .work .bar:has(.chain-bar) .tools{min-width:0;justify-content:flex-start;overflow-x:auto;scrollbar-width:thin}
+ .work .bar:has(.chain-bar) .tools code{flex:none}
+ .bar .chain-bar small{max-height:32px;overflow:auto;white-space:normal}
+ .work .board:has(.chain-bar) .scrub{height:22px}
+ #app .row.chain button.head{font-size:12px;padding:0 5px;gap:4px}
+ #app .row.chain button.head svg{width:14px;height:14px}
+ .work .tracks-scroll .row.chain{min-height:34px}
+}
+@media(max-width:390px){
+ .bar .chain-bar small{font-size:11px;line-height:14px}
+ .bar .chain-bar input{width:65px;padding-inline:2px}
 }
 "#;

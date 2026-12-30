@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-30 · P2ev
+Updated 2026-12-30 · P2ew
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2ew · Chain playback on an authorized project
+
+The web workspace now offers existing Chains separately from named timelines. Select a Chain, choose longest or shortest duration, optionally enable fixed sampling and strand edges, then compute. The three lanes switch between active strands, continuous selection and sampled selection (when requested). Clicking a clip seeks the common playhead. Only links with two visible, current ECEF anchors are drawn. Sampling is discrete and does not certify event accuracy.
+
+This extends P2es–P2ev beyond local playback. The 13 read-only project queries now include `chain.access`, alongside five knowledge queries. Check `tools/list` for the selected revision and scope. Editing Chains stays local. Both clients validate the returned legs, duration policy and sample grid through `stkcraft_report::chain::checked_chain_playback`. The existing `stkcraft_engine::intervals::checked_chain_playback` entry point remains available.
 
 ### P2ev · Chain graphics at the current epoch
 

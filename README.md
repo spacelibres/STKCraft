@@ -21,6 +21,10 @@
 
 [![3D 场景中两段 ISS 连线与属性面板标记和时间轴采样路径同步，点击轨道标题可切换显示](docs/screenshots/zh-chain.png)](docs/screenshots/zh-chain.png)
 
+**网页回放** 打开已授权工程，选择保存的链路并计算。点击结果轨标题可切换地球上的连线，点击片段可跳到对应时刻。收起浮动时间轴后，三维场景继续运行。下图采自本地测试会话。
+
+[![网页工作区中 ISS 与两座地面站的实时连线，以及完整链路、连续选路和 300 秒采样轨](docs/screenshots/web-chain.png)](docs/screenshots/web-chain.png)
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |
@@ -31,7 +35,7 @@
 
 截图用 300 秒步长放大采样差异。点击步长右侧的“补入所有路径边界”，采样点从 23 个增至 27 个，本例的漏显和过期显示均归零。此操作只改进已求窗口的显示，不改变轨道模型或原始连接的 1 秒求解容差。
 
-点击任一截图查看原图。以上画面来自桌面端演示场景，使用历史轨道根数。星座和链路图保留了默认零地球定向参数的警告，其他截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
+点击任一截图查看原图。桌面与网页截图均使用历史轨道根数。星座和链路示例使用默认的零地球定向参数，其他截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
 
 ### 工程与版本
 
@@ -89,7 +93,7 @@ V0.1.0 是**核心系统版本**：把"建场景—建对象—传播—访问�
 | ArtCraft 套件 | launcher catalog/桌面入口/文件类型注册；只读发现与用户触发的跨应用调用（MCP/控制通道），V0.2 深化 |
 
 **不在 V0.1.0**：Astrogator（机动/目标求解）、Coverage、RF/通信与 Radar、EOIR、Missile、
-交会与碰撞、OD 定轨、Chains、STK Engine/COM/Python API、地形/影像库、插件 SDK、
+交会与碰撞、OD 定轨、完整 Chains 功能、STK Engine/COM/Python API、地形/影像库、插件 SDK、
 STK Connect 兼容、全语言本地化（DSK 形貌内核也留后续）。版本阶梯见 [docs/roadmap.md](docs/roadmap.md#版本阶梯)。
 
 ## 对标数字（目标）

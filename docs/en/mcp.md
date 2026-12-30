@@ -2,9 +2,19 @@
 
 # STKCraft MCP server
 
-## Project sessions · 0.1.132
+## Project sessions · 0.1.149
 
-Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
+Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 13 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
+
+## chain.access
+
+Check `tools/list` for the selected project revision. When advertised, the ordinary query and task submission both accept the exact Chain name from `object.list`. Creation and editing remain local. Example arguments for a synthetic project follow.
+
+```json
+{"name":"Relay","durationOrder":"shortest","includeTransitions":true,"sampleStepNs":"300000000000","includeStrandEdges":true,"cursorOffsetNs":"6040000000000"}
+```
+
+Only `name` is required. For optional sampling or a cursor frame, supply `durationOrder` (`longest` or `shortest`). Send decimal nanosecond strings. The grid starts at the analysis start. The cursor is relative to the scenario epoch on TAI. Edge insertion requires a grid. Inspect `chain.complete`, `chain.gaps` and `chain.strands` with one-based connection numbers into `view.tracks`. Check the source, context and revision before matching `chain.frame` to the scene. An expired sampled path is excluded from the live links. Discard results when the project revision changes.
 
 ## constellation.access
 
@@ -224,7 +234,7 @@ For a project pinned to a daily table, append `"--eop-file", "finals2000A.all"` 
 
 Call `knowledge.skill` with `{"id":"Facility","includeSchemas":true}`. Check status first. Only available types expose operations. Each command includes its own `inputSchema` from the engine. Use required parameters for that method and inspect constraints for conditional fields. A card describes a collection of operations. Intersect the methods with `tools/list` and observe the session's permissions. A catalog entry is never permission to execute a command.
 
-Satellite, Facility, Target, Sensor and Constellation are editable instances. Scenario is the container and Access is a computation. AreaTarget and Chain are planned. Coverage, Planet and Star are placeholders. Existing central bodies and rendered stars are not editable instances. Sensor state follows the mount. The subpoint query accepts sites and Earth satellites. A site's height is measured from the owner ellipsoid in km. Access offsets use TAI minutes and the search step and tolerance use seconds. Read `object.info` through the engine for actual values, subject to transport availability.
+Satellite, Facility, Target, Sensor, Constellation and Chain are editable instances. Scenario is the container and Access is a computation. AreaTarget is planned. Coverage, Planet and Star are placeholders. Existing central bodies and rendered stars are not editable instances. Sensor state follows the mount. The subpoint query accepts sites and Earth satellites. A site's height is measured from the owner ellipsoid in km. Access offsets use TAI minutes and the search step and tolerance use seconds. Read `object.info` through the engine for actual values, subject to transport availability.
 
 ### Inspecting Earth-fixed attitude
 

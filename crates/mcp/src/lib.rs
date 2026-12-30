@@ -827,7 +827,6 @@ mod tests {
         let denied = [
             "object.create.chain",
             "chain.set",
-            "chain.access",
             "object.create.constellation",
             "constellation.set",
             "constellation.access",
@@ -875,6 +874,11 @@ mod tests {
             names.sort_unstable();
             assert_eq!(names, expected);
             assert!(list.iter().all(|t| t["annotations"]["readOnlyHint"] == true));
+            let chain = list.iter().find(|t| t["name"] == "chain.access").unwrap();
+            assert_eq!(chain["inputSchema"], engine.param_schema("chain.access").unwrap());
+            // Renegotiating an older protocol must clear task access, even for read-only queries.
+            let tasks = batch[0]["result"]["protocolVersion"] == MCP_TASKS && !cfg!(target_arch = "wasm32");
+            assert_eq!(chain.pointer("/execution/taskSupport").and_then(Value::as_str), tasks.then_some("optional"));
             assert!(batch[2]["result"]["structuredContent"]["modules"].is_object());
             for response in &batch[3..] {
                 assert_eq!(response["error"]["code"], -32602);

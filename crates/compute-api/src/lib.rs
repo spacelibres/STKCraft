@@ -12,7 +12,7 @@ pub mod timeline;
 /// Upper bound for queries on one authorized project revision. Hosts still
 /// intersect this list with read-only engine capabilities and enforce grants.
 /// Adding a command changes the contract for every host and requires review.
-pub const PROJECT_QUERIES: [&str; 12] = [
+pub const PROJECT_QUERIES: [&str; 13] = [
     "scenario.info",
     "object.list",
     "object.state",
@@ -22,6 +22,7 @@ pub const PROJECT_QUERIES: [&str; 12] = [
     "kernel.state",
     "timeline.list",
     "timeline.compute",
+    "chain.access",
     "propagate.track",
     "access.compute",
     "report.preview",

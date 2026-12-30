@@ -21,6 +21,7 @@ pub(crate) struct CanvasDrag {
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub(crate) routes: Vec<(stkcraft_scenario::chain::Chain, Value)>,
     chains: BTreeSet<u64>,
     names: BTreeMap<u64, String>,
     groups: BTreeMap<u64, (String, Vec<u64>)>,
@@ -58,6 +59,16 @@ impl Catalog {
                             }
                         }
                         ids.push(u64::from(graph.end_id));
+                        if let Some(color) = row.get("color") {
+                            let chain = stkcraft_scenario::chain::Chain {
+                                name: name.into(),
+                                object_id: u32::try_from(key).ok()?,
+                                color: serde::Deserialize::deserialize(color).ok()?,
+                                definition: graph,
+                            };
+                            let view = serde_json::to_value(chain.timeline().ok()?).ok()?;
+                            out.routes.push((chain, view));
+                        }
                         out.groups.insert(key, (name.into(), ids));
                         out.chains.insert(key);
                         continue;
@@ -92,6 +103,12 @@ impl Catalog {
         result
     }
     pub fn install(self, v: &mut View) {
+        v.chains.clear();
+        v.route_options = Default::default();
+        for (chain, view) in self.routes {
+            v.chains.insert(v.views.len(), chain);
+            v.views.push(view);
+        }
         v.space.aim = self.satellites.iter().chain(self.names.keys()).find(|id| !self.hidden.contains(id)).copied();
         v.space.selected = v.space.aim;
         v.space.satellites = self.satellites;
@@ -102,7 +119,7 @@ impl Catalog {
         v.space.group = None;
         function_result(
             "web::Catalog::install",
-            || json!({"input":{"groups":v.space.groups.len(),"points":v.names.len()},"output":{"selected":v.space.selected}}),
+            || json!({"input":{"groups":v.space.groups.len(),"points":v.names.len()},"output":{"selected":v.space.selected,"chains":v.chains.len()}}),
         );
     }
 }
@@ -460,6 +477,8 @@ impl View {
         let id = self.space.selected.or_else(|| endpoints.map(|v| v[0]));
         let frame = self.scene_frame();
         if let Some(f) = frame {
+            let chain = self.chains.contains_key(&self.pick);
+            let links = if chain { self.chain_links() } else { Vec::new() };
             let mut positions = BTreeMap::new();
             for (&key, &p) in &f.points {
                 let Some(name) = self.names.get(&key).map(|s| escape(s)) else { continue };
@@ -469,13 +488,20 @@ impl View {
                 let Some((x, y)) = globe.anchor(p) else { continue };
                 positions.insert(key, (x * 100., y * 100.));
                 let hot = Some(key) == id;
-                let linked = endpoints.is_some_and(|pair| pair.contains(&key));
+                let linked =
+                    if chain { links.iter().any(|&(a, b, _)| a == key || b == key) } else { endpoints.is_some_and(|pair| pair.contains(&key)) };
                 let sat = self.space.satellites.contains(&key);
                 let icon = if sat { glyph!("satellite") } else { glyph!("ui-pin") };
                 pins.push_str(&format!(r#"<button class="pin" data-cmd="locate" data-object="{key}" aria-pressed="{hot}" data-linked="{linked}" data-orbit="{sat}" title="{name}" aria-label="{name}" style="left:{:.5}%;top:{:.5}%">{icon}<span>{name}</span></button>"#,x*100.,y*100.));
                 count += 1;
             }
-            if let (Some([a, b]), Some(m)) = (endpoints, self.model.as_ref())
+            if chain {
+                for (a, b, color) in links {
+                    if let (Some((x, y)), Some((u, v))) = (positions.get(&a), positions.get(&b)) {
+                        line.push_str(&format!(r#"<svg class="beam chain color{color}" preserveAspectRatio="none" viewBox="0 0 100 100"><line x1="{x}" y1="{y}" x2="{u}" y2="{v}" vector-effect="non-scaling-stroke"/></svg>"#));
+                    }
+                }
+            } else if let (Some([a, b]), Some(m)) = (endpoints, self.model.as_ref())
                 && m.shown(m.selected)
                 && m.tracks.get(m.selected).is_some_and(|t| t.windows.iter().any(|w| w.start_minutes <= m.cursor && m.cursor < w.end_minutes))
                 && let (Some((x, y)), Some((u, v))) = (positions.get(&a), positions.get(&b))
