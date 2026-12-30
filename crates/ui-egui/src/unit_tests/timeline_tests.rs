@@ -3549,3 +3549,45 @@ fn lighting_playback_requires_explicit_source_and_invalidates_on_edit() {
     assert!(!frame(&mut app, &ctx, vec![]).has("Sunlight"));
     assert!(app.clear_stale_preview());
 }
+
+#[test]
+fn lighting_constraint_editor_preserves_endpoints_and_access_evidence() {
+    use stkcraft_scenario::timeline::{LightingCondition, SunSource};
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &json!({})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(shared.clone());
+    app.access_to = Some("ISS (ZARYA)".into());
+    app.access_min_elevation_on = false;
+    app.access_los = false;
+    app.active_tab = RightTab::Access;
+    app.windows.inspector = true;
+    let ctx = egui::Context::default();
+    let draw = |app: &mut StkApp| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+            egui::CentralPanel::default().show(root, |ui| app.draw_access(ui));
+        });
+        out.textures_delta.clear();
+    };
+    draw(&mut app);
+    assert_eq!(app.access_from.as_deref(), Some("GPS BIIR-5"));
+    assert!(app.track_filters().lighting.is_none());
+    app.access_lighting.sun_source = SunSource::AnalyticPreview;
+    app.access_lighting.to = Some(LightingCondition::Penumbra);
+    let filters = app.track_filters();
+    draw(&mut app);
+    let constraints = app.access_constraints();
+    assert_eq!(constraints, vec![json!({"type":"lighting","condition":"penumbra","endpoint":"to","sunSource":"analyticPreview"})]);
+    let mut engine = shared.lock().unwrap();
+    let result = engine
+        .execute("access.compute", &json!({"from":"GPS BIIR-5","to":"ISS (ZARYA)","startMinutes":0.,"stopMinutes":180.,"constraints":constraints}))
+        .unwrap();
+    let revision = engine.scene_revision().unwrap();
+    let read = |f| AccessRun::from_result("GPS BIIR-5".into(), "ISS (ZARYA)".into(), f, revision.clone(), result.clone());
+    let run = read(filters).unwrap();
+    assert!(!run.events.is_empty());
+    app.access_lighting.from = Some(LightingCondition::Umbra);
+    assert!(read(app.track_filters()).is_none());
+    app.access_lighting = Default::default();
+    assert!(read(app.track_filters()).is_none());
+}

@@ -2354,3 +2354,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Validate project identity, provenance and the three phase groups in the Rust report layer. Keep the solver on the existing back end.
 2. Show sunlight, penumbra and umbra on separate lanes in the floating timeline on both clients. Use the existing playhead and preserve access tracks and statistics.
 3. Test stale revisions, mismatched and missing ephemerides, boundaries, zoom and 3D synchronization. Inspect both rendered clients.
+
+### P2fa · F5 / F7 · Lighting access constraints
+
+1. Check six lighting conditions and reproduce rejection. Review visibility, solar sources, epochs and frames at both endpoints.
+2. Use one solar position for each access probe. Resolve intermediate penumbra between full sunlight and umbra. Preserve rejection indices and timing evidence.
+3. Check independent geometry, lighting reports, damaged evidence, incorrect sources and authorized projects. Verify command, Rust, MCP and report consistency, Lean and both builds.

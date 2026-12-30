@@ -228,3 +228,43 @@ fn lighting_playback_follows_one_clock_without_changing_access_evidence() {
     v.clear();
     assert!(v.light.is_none());
 }
+
+#[test]
+fn lighting_constraint_timeline_binds_phase_and_source_across_the_web_boundary() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    engine.execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":180.})).unwrap();
+    let id = |name| engine.require_scenario().unwrap().object(name).unwrap().id();
+    let tracks: Vec<_> = ["directSun", "penumbra", "umbra"]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            json!({
+        "fromId":id("ISS (ZARYA)"),"toId":id("GPS BIIR-5"),"swatch":i,"visible":true,
+        "filters":{"lighting":{"from":c,"sunSource":"analyticPreview"}}})
+        })
+        .collect();
+    engine.execute("timeline.set", &json!({"view":{"name":"Light","tracks":tracks,"compact":false,"selected":0,"left":0.,"zoomPower":0}})).unwrap();
+    let scene = engine.execute("scenario.info", &json!({})).unwrap();
+    let snapshot = LocalClient::new(&mut engine, Access::ReadOnly).unwrap().snapshot();
+    let data = engine.execute("timeline.compute", &json!({"name":"Light","includeTransitions":true})).unwrap();
+    let parse = |v: &Value| Timeline::parse(v, &data["view"], &scene, &snapshot, None);
+    let live = parse(&data).unwrap();
+    assert_eq!(live.tracks.len(), 3);
+    let mut page = View { scene: scene.clone(), views: vec![data["view"].clone()], snapshot: Some(snapshot.clone()), ..View::default() };
+    let req = Request {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: 1,
+        expected: snapshot.clone(),
+        method: "timeline.compute".into(),
+        params: json!({"name":"Light","includeTransitions":true}),
+    };
+    page.publish(&req, data.clone(), None, false).unwrap();
+    let html = page.layout();
+    for phase in ["日照", "半影", "本影"] {
+        assert!(html.contains(&format!("起点 · {phase} · 低精度光照预览")));
+    }
+    let mut wrong = data.clone();
+    wrong["tracks"][0]["stateContext"]["access"]["constraints"][0]["condition"] = json!("umbra");
+    assert!(parse(&wrong).is_none());
+}

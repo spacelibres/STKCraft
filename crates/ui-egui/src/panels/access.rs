@@ -69,6 +69,7 @@ impl StkApp {
             min_range_rate_km_s: self.rate_min_on.then_some(self.rate_min_km_s),
             max_range_rate_km_s: self.rate_max_on.then_some(self.rate_max_km_s),
             los: self.access_los,
+            lighting: (self.access_lighting.from.is_some() || self.access_lighting.to.is_some()).then_some(self.access_lighting),
             cone_half_angle_deg: self.access_cone_on.then_some(self.access_cone_half),
             rect_half_angles_deg: self.access_rect_on.then_some([self.access_rect_width, self.access_rect_height]),
             tracking: self.access_tracking,
@@ -259,6 +260,7 @@ impl StkApp {
                 .first()
                 .map(|o| &o.name)
                 .or_else(|| scenario.targets.first().map(|o| &o.name))
+                .or_else(|| names.iter().copied().find(|name| Some(*name) != self.access_to.as_ref()))
                 .or_else(|| names.first().copied())
                 .cloned();
         }
@@ -353,6 +355,31 @@ impl StkApp {
             ui.weak(self.language.t("Negative when approaching, positive when receding"));
         }
         ui.checkbox(&mut self.access_los, self.language.t("line of sight (Earth occultation)"));
+        ui.horizontal_wrapped(|ui| {
+            use stkcraft_scenario::timeline::{LightingCondition, SunSource};
+            let lang = self.language;
+            let light = &mut self.access_lighting;
+            let names = [lang.t("Sunlight"), lang.t("Penumbra"), lang.t("Umbra")];
+            for (key, value) in [("From", &mut light.from), ("To", &mut light.to)] {
+                egui::ComboBox::from_id_salt(("access_lighting", key))
+                    .width(74.)
+                    .selected_text(value.map_or_else(|| format!("{} · —", lang.t(key)), |v| v.caption(names)))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(value, None, "—");
+                        for phase in LightingCondition::ALL {
+                            ui.selectable_value(value, Some(phase), phase.caption(names));
+                        }
+                    })
+                    .response
+                    .on_hover_text(format!("{} · {}", lang.t(key), lang.t("Satellite lighting")));
+            }
+            if tool(ui, Icon::Sun, "DE440s · naif0012.tls", true, light.sun_source == SunSource::De440s).clicked() {
+                light.sun_source = SunSource::De440s;
+            }
+            if tool(ui, Icon::Warning, lang.t("Low precision lighting preview"), true, light.sun_source == SunSource::AnalyticPreview).clicked() {
+                light.sun_source = SunSource::AnalyticPreview;
+            }
+        });
         ui.collapsing(self.language.t("Pointing"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.access_cone_on, self.language.t("cone"));

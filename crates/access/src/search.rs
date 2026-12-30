@@ -17,6 +17,7 @@ pub struct Rejections {
 
 #[derive(Clone, Copy)]
 pub(super) struct Sample {
+    pub phases: [Option<lighting::Lighting>; 2],
     pub minutes: f64,
     pub epoch: stkcraft_time::Epoch,
     // Half the range-squared derivative in Earth-fixed coordinates (km²/s).
@@ -63,6 +64,7 @@ struct Search<'a> {
     scenario: &'a Scenario,
     request: &'a AccessRequest,
     resolver: &'a StateResolver<'a>,
+    light: Option<illumination::Probe<'a>>,
     solution: AccessSolution,
     // Keep a witnessed visible time separate from the estimated boundary.
     open: Option<(EventBoundary, f64)>,
@@ -74,7 +76,7 @@ impl Search<'_> {
             Err(AccessError::TooManySamples)
         } else {
             self.solution.evaluations += 1;
-            evaluate(self.scenario, self.request, minutes, self.resolver, self.solution.mode, &mut self.solution.geometry)
+            evaluate(self.scenario, self.request, minutes, self.resolver, self.solution.mode, self.light, &mut self.solution.geometry)
                 .map_err(|err| interior_dependency(minutes, err))
         };
         stkcraft_trace::function_result("access::Search::probe", || {
@@ -169,6 +171,12 @@ impl Search<'_> {
                 let visible_a = a.rejected == Rejections::default();
                 let visible_b = b.rejected == Rejections::default();
                 let transition = visible_a != visible_b;
+                // A Boolean acceptance test hides a whole penumbra when both full
+                // phases map to the same answer. Follow the physical contact even
+                // for a fixed grid. Do not stop on a direct full-to-full jump.
+                use lighting::Lighting::{Sunlight, Umbra};
+                let opposite = a.phases.into_iter().zip(b.phases).any(|p| matches!(p, (Some(Sunlight), Some(Umbra)) | (Some(Umbra), Some(Sunlight))));
+                let phase_change = a.phases != b.phases;
                 // Opposite range-rate signs can hide a pass or a gap, and
                 // switching blockers can hide an overlap of two constraints.
                 let turning = (a.radial < 0.0 && b.radial > 0.0) || (a.radial > 0.0 && b.radial < 0.0);
@@ -188,7 +196,7 @@ impl Search<'_> {
                 if !discover && !refining {
                     self.solution.max_probe_gap_s = self.solution.max_probe_gap_s.max(tai_s);
                 }
-                if discover || (transition && wide) {
+                if discover || opposite || ((phase_change || transition) && wide) {
                     if depth >= BISECTION_STEPS {
                         return Err(AccessError::InvalidRequest("access subdivision depth exceeded"));
                     }
@@ -246,6 +254,31 @@ pub fn solve_access_with_resolver(
     resolver: &StateResolver<'_>,
     mode: SearchMode,
 ) -> Result<AccessSolution, AccessError> {
+    let result = solve_access_with_sun(scenario, request, resolver, mode, None);
+    stkcraft_trace::function_result("access::solve_access_with_resolver", || {
+        stkcraft_trace::json!({
+            "input":{"start_minutes":request.start_minutes,"stop_minutes":request.stop_minutes,"time_scale":"TAI","frame":"ECEF",
+                "from_id":scenario.object(&request.from).map(|o|o.id()),"to_id":scenario.object(&request.to).map(|o|o.id()),
+                "step_s":request.step_s,"tolerance_s":request.tolerance_s,"constraints":request.constraints.len(),"adaptive":mode==SearchMode::Adaptive},
+            "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"windows":s.windows.len(),"evaluations":s.evaluations,
+                "subdivisions":s.subdivisions,"elevation_subdivisions":s.elevation_subdivisions,"refinements":s.refinements,"lighting_tests":s.geometry.lighting_tests,"los_tests":s.geometry.line_of_sight,"station_rates":s.geometry.station_rates,"range_rate_filters":s.geometry.range_rate_filters,"max_probe_gap_s":s.max_probe_gap_s})),
+            "error":result.as_ref().err().map(error_class),"failed_at_minutes":result.as_ref().err().and_then(failed_minutes)
+        })
+    });
+    result
+}
+
+/// Bind the same solar ephemeris to all probes. The engine verifies the
+/// active leap-second kernel. Independent callers must bind its ET model.
+/// Without a supplied ephemeris only an explicit analytic preview can run
+/// lighting constraints. Ordinary requests require no solar data.
+pub fn solve_access_with_sun(
+    scenario: &Scenario,
+    request: &AccessRequest,
+    resolver: &StateResolver<'_>,
+    mode: SearchMode,
+    sun: Option<stkcraft_astro::LunisolarSource<'_>>,
+) -> Result<AccessSolution, AccessError> {
     let result: Result<AccessSolution, AccessError> = (|| {
         if request.constraints.len() > u64::BITS as usize {
             return Err(AccessError::InvalidConstraint("at most 64 constraints"));
@@ -280,12 +313,14 @@ pub fn solve_access_with_resolver(
         }
         // MAX_SAMPLES and 64 explicit filters bound all per-run counters.
         let mut geometry = GeometryUsage::default();
-        let (mut previous, stop) = preflight(scenario, request, resolver, mode, &mut geometry)?;
+        let light = illumination::Probe::bind(request, sun)?;
+        let (mut previous, stop) = preflight(scenario, request, resolver, mode, light, &mut geometry)?;
         let clip = |minutes| EventBoundary { lower_minutes: minutes, upper_minutes: minutes, rejected: None };
         let mut search = Search {
             scenario,
             request,
             resolver,
+            light,
             solution: AccessSolution {
                 geometry,
                 mode,
@@ -316,13 +351,13 @@ pub fn solve_access_with_resolver(
         }
         Ok(search.solution)
     })();
-    stkcraft_trace::function_result("access::solve_access_with_resolver", || {
+    stkcraft_trace::function_result("access::solve_access_with_sun", || {
         stkcraft_trace::json!({
-            "input":{"start_minutes":request.start_minutes,"stop_minutes":request.stop_minutes,"time_scale":"TAI","frame":"ECEF",
+            "input":{"solar_source":sun.map(stkcraft_astro::LunisolarSource::name),"start_minutes":request.start_minutes,"stop_minutes":request.stop_minutes,"time_scale":"TAI","frame":"ECEF",
                 "from_id":scenario.object(&request.from).map(|o|o.id()),"to_id":scenario.object(&request.to).map(|o|o.id()),
                 "step_s":request.step_s,"tolerance_s":request.tolerance_s,"constraints":request.constraints.len(),"adaptive":mode==SearchMode::Adaptive},
             "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"windows":s.windows.len(),"evaluations":s.evaluations,
-                "subdivisions":s.subdivisions,"elevation_subdivisions":s.elevation_subdivisions,"refinements":s.refinements,"los_tests":s.geometry.line_of_sight,"station_rates":s.geometry.station_rates,"range_rate_filters":s.geometry.range_rate_filters,"max_probe_gap_s":s.max_probe_gap_s})),
+                "subdivisions":s.subdivisions,"elevation_subdivisions":s.elevation_subdivisions,"refinements":s.refinements,"lighting_tests":s.geometry.lighting_tests,"los_tests":s.geometry.line_of_sight,"station_rates":s.geometry.station_rates,"range_rate_filters":s.geometry.range_rate_filters,"max_probe_gap_s":s.max_probe_gap_s})),
             "error":result.as_ref().err().map(error_class),"failed_at_minutes":result.as_ref().err().and_then(failed_minutes)
         })
     });
@@ -344,7 +379,7 @@ fn events_enforce_remaining_budget_and_output_limit_during_search() {
     let resolver = |name: &str, frame, minutes| scenario.object_state(name, frame, minutes);
     let solution = solve_access_with_resolver(&scenario, &req, &resolver, SearchMode::Adaptive).unwrap();
     assert_eq!(solution.windows.len(), 1);
-    let mut search = Search { scenario: &scenario, request: &req, resolver: &resolver, solution, open: None };
+    let mut search = Search { scenario: &scenario, request: &req, resolver: &resolver, light: None, solution, open: None };
     // Exercise the runtime limits without propagating a million states.
     search.solution.evaluations = MAX_SAMPLES - 1;
     assert!(search.probe(0.5).is_ok());

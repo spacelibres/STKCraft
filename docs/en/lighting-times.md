@@ -1,8 +1,32 @@
 # Earth satellite lighting times
 
-2026-12-30 · P2ez · [中文](../lighting-times.md)
+2026-12-30 · P2fa · [中文](../lighting-times.md)
 
 [STK Lighting Times](https://help.agi.com/stkdevkit/Subsystems/dataProviders/Content/htmlStyles/Satellite/Reports/Lighting_Times.htm) is the interface reference for the three phase groups. The report lists intervals in time order and indexes them by sunlight, penumbra and umbra. Matched STK measurements remain unavailable.
+
+## Filter access by lighting
+
+For a night station viewing an illuminated satellite, choose umbra at the source and sunlight at the destination in the desktop access panel. Enable line of sight. A dash leaves that endpoint unrestricted. Pin the track and save the view for recomputation on desktop and web. Hover a track for its endpoint conditions and solar source. The separate lighting overlay follows playback without changing access constraints.
+
+These `access.compute` arguments assume a facility named Site and a satellite named Satellite.
+
+```json
+{
+  "from": "Site",
+  "to": "Satellite",
+  "constraints": [
+    "los",
+    {"type": "lighting", "endpoint": "from", "condition": "umbra"},
+    {"type": "lighting", "endpoint": "to", "condition": "directSun"}
+  ]
+}
+```
+
+The [STK lighting enumeration](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~Enumerations~AgECnstrLighting_EN.html) defines six choices. For a single phase use `directSun`, `penumbra` or `umbra`. For either phase in a pair use `penumbraOrDirectSun`, `penumbraOrUmbra` or `umbraOrDirectSun`. Every entry in the constraint list must hold. Sensors use their mount. A saved track records `filters.lighting` with at least one of `from` and `to` and one shared `sunSource`. The default is `de440s`. Low precision `analyticPreview` requires an explicit choice. Older readers may reject projects containing this field.
+
+At a surface site, measure solar centre elevation h against the local geodetic horizon. Both h and apparent solar radius a are in radians. Sunlight requires h ≥ a and umbra requires h ≤ −a. All other cases are penumbra. This excludes terrain, refraction and horizon dip at altitude. The site's elevation mask for the target still applies independently. See the spacecraft model below. Both endpoints share a TAI instant and use the scenario Earth orientation to transform the Sun from ICRF to ECEF. `Stkcraft.lighting_access` covers real inequalities only.
+
+Inspect `stateContext.access.geometry.lighting` for the model and kernels. Each probe classifies each constrained endpoint once, counted in `lightingTests`. Both fixed and adaptive searches subdivide direct jumps between full sunlight and umbra. Access uses its own step and can miss entire short events between probes. Check constraint indices and crossing brackets and repeat with a shorter step.
 
 ## Play intervals in the 3D view
 

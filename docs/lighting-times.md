@@ -1,8 +1,32 @@
 # 地球卫星光照时段
 
-2026-12-30 · P2ez · [English](en/lighting-times.md)
+2026-12-30 · P2fa · [English](en/lighting-times.md)
 
 [STK Lighting Times](https://help.agi.com/stkdevkit/Subsystems/dataProviders/Content/htmlStyles/Satellite/Reports/Lighting_Times.htm) 是三类光照时段的接口参考。这里按时间排列区间，另按日照、半影、本影分组。暂未与 STK 做同条件实测。
+
+## 用光照筛选访问窗口
+
+需要地面站处于黑夜、卫星受日照且两者间视线无遮挡时，在桌面可见性面板选择起点本影、终点日照并勾选视线。横线表示这一端不限光照。固定轨道并保存时间轴视图后，网页和桌面均可重新计算。悬停轨道查看端点、条件和太阳来源。独立光照图层只跟随播放时刻，不会改写访问条件。
+
+以下 `access.compute` 参数假设工程中已有地面站 Site 和卫星 Satellite。
+
+```json
+{
+  "from": "Site",
+  "to": "Satellite",
+  "constraints": [
+    "los",
+    {"type": "lighting", "endpoint": "from", "condition": "umbra"},
+    {"type": "lighting", "endpoint": "to", "condition": "directSun"}
+  ]
+}
+```
+
+六种选择参照 [STK 光照约束枚举](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~Enumerations~AgECnstrLighting_EN.html)。单一状态用 `directSun`、`penumbra`、`umbra`。接受两种状态之一时用 `penumbraOrDirectSun`、`penumbraOrUmbra`、`umbraOrDirectSun`。列表中各项必须同时成立。传感器取安装点。保存的轨道用 `filters.lighting` 对象表示，至少指定 `from` 或 `to` 之一，并共用一个 `sunSource`。默认 `de440s`，仅显式选择 `analyticPreview` 时使用低精度解析太阳。旧客户端可能拒绝含新字段的工程。
+
+地面点使用当地大地法线与几何水平面，太阳中心仰角 h 和视半径 a 均用弧度。h ≥ a 时为日照，h ≤ −a 时为本影，其他为半影。这里忽略地形、折射与高度导致的地平线下沉。站点对目标的最低仰角仍是独立条件。卫星模型见下文。两端使用同一 TAI 时刻，太阳方向由 ICRF 按场景地球定向转换至 ECEF。`Stkcraft.lighting_access` 只证明实数判定关系。
+
+按 `stateContext.access.geometry.lighting` 核对模型和内核。每次探测仅对每个受约束端点分类一次，次数记为 `lightingTests`。固定或自适应搜索遇到日照和本影直接切换时会继续细分。访问搜索沿用自己的步长，不能保证发现采样点之间完整发生的短事件。查看窗口的约束序号和交越范围，缩短步长复核。
 
 ## 在三维场景中回放
 

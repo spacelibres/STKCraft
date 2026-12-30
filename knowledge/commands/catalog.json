@@ -830,6 +830,57 @@
                           "null"
                         ]
                       },
+                      "lighting": {
+                        "additionalProperties": false,
+                        "description": "The two directed endpoints share a single, explicit solar model.",
+                        "properties": {
+                          "from": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sunSource": {
+                            "default": "de440s",
+                            "description": "The default requires the pinned planetary and leap-second kernels.",
+                            "enum": [
+                              "de440s",
+                              "analyticPreview"
+                            ],
+                            "type": "string"
+                          },
+                          "to": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
                       "los": {
                         "type": "boolean"
                       },
@@ -972,6 +1023,57 @@
                         "format": "double",
                         "type": [
                           "number",
+                          "null"
+                        ]
+                      },
+                      "lighting": {
+                        "additionalProperties": false,
+                        "description": "The two directed endpoints share a single, explicit solar model.",
+                        "properties": {
+                          "from": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sunSource": {
+                            "default": "de440s",
+                            "description": "The default requires the pinned planetary and leap-second kernels.",
+                            "enum": [
+                              "de440s",
+                              "analyticPreview"
+                            ],
+                            "type": "string"
+                          },
+                          "to": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
                           "null"
                         ]
                       },
@@ -1245,6 +1347,57 @@
               "format": "double",
               "type": [
                 "number",
+                "null"
+              ]
+            },
+            "lighting": {
+              "additionalProperties": false,
+              "description": "The two directed endpoints share a single, explicit solar model.",
+              "properties": {
+                "from": {
+                  "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                  "enum": [
+                    "directSun",
+                    "penumbra",
+                    "penumbraOrDirectSun",
+                    "penumbraOrUmbra",
+                    "umbra",
+                    "umbraOrDirectSun",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sunSource": {
+                  "default": "de440s",
+                  "description": "The default requires the pinned planetary and leap-second kernels.",
+                  "enum": [
+                    "de440s",
+                    "analyticPreview"
+                  ],
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                  "enum": [
+                    "directSun",
+                    "penumbra",
+                    "penumbraOrDirectSun",
+                    "penumbraOrUmbra",
+                    "umbra",
+                    "umbraOrDirectSun",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
                 "null"
               ]
             },
@@ -2536,6 +2689,57 @@
                           "null"
                         ]
                       },
+                      "lighting": {
+                        "additionalProperties": false,
+                        "description": "The two directed endpoints share a single, explicit solar model.",
+                        "properties": {
+                          "from": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sunSource": {
+                            "default": "de440s",
+                            "description": "The default requires the pinned planetary and leap-second kernels.",
+                            "enum": [
+                              "de440s",
+                              "analyticPreview"
+                            ],
+                            "type": "string"
+                          },
+                          "to": {
+                            "description": "The six phase sets in STK's publicly documented AgECnstrLighting.",
+                            "enum": [
+                              "directSun",
+                              "penumbra",
+                              "penumbraOrDirectSun",
+                              "penumbraOrUmbra",
+                              "umbra",
+                              "umbraOrDirectSun",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
                       "los": {
                         "type": "boolean"
                       },
@@ -2883,7 +3087,7 @@
       "description": "Compute access windows between two objects. Inspect stateContext.access.geometry and timing for evaluated formulas. Event radii in TAI ns apply only to detected crossings within their brackets. Search completeness is unverified.",
       "properties": {
         "constraints": {
-          "description": "Both endpoints enforce site masks and sensor fields of view. Additional constraints accept\n\"los\", \"tracking\" or objects of type minElevation, range, rangeRate, los, cone, rect or tracking.\nrangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.\nElevation and pointing limits apply at the source. At most 64 additional constraints.",
+          "description": "Both endpoints enforce site masks and sensor fields of view. Additional constraints accept\n\"los\", \"tracking\" or objects of type minElevation, range, rangeRate, lighting, los, cone, rect or tracking.\nrangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.\nElevation and pointing limits apply at the source. At most 64 additional constraints.\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAll lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -2976,7 +3180,7 @@
       "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAll lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -3082,7 +3286,7 @@
       "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAll lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -3194,7 +3398,7 @@
       "description": "Write an orbit, access or aer report as an SVG or PNG chart file.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAll lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },

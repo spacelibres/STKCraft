@@ -44,6 +44,21 @@ pub(super) fn mask(filters: Option<TrackFilters>) -> (String, String) {
             symbol = glyph!("ui-aer");
             hint = format!("{v}°");
         }
+        if let Some(light) = f.lighting {
+            for (end, selection) in [("起点", light.from), ("终点", light.to)] {
+                if let Some(value) = selection {
+                    parts.push(format!("{end} · {}", value.caption(["日照", "半影", "本影"])));
+                }
+            }
+            parts.push(
+                match light.sun_source {
+                    stkcraft_scenario::timeline::SunSource::De440s => "DE440s + LSK",
+                    stkcraft_scenario::timeline::SunSource::AnalyticPreview => "低精度光照预览",
+                }
+                .to_owned(),
+            );
+            symbol = glyph!("sun");
+        }
         if parts.is_empty() {
             parts.push("无附加筛选条件".to_owned());
         }

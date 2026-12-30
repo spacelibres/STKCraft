@@ -31,6 +31,10 @@
 | :--- | :--- |
 | [![ISS orbit and the active sunlight interval](../screenshots/en-lighting.png)](../screenshots/en-lighting.png) | [![The selected umbra interval and the ISS label at the same instant](../screenshots/web-lighting.png)](../screenshots/web-lighting.png) |
 
+**Lighting constraints** Three saved tracks use the same ISS → GPS pair. They select sunlight, penumbra and umbra at the ISS, in that order. This example isolates lighting and leaves line of sight off.
+
+[![Access windows for three lighting conditions in the floating web timeline](../screenshots/web-lighting-access.png)](../screenshots/web-lighting-access.png)
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |

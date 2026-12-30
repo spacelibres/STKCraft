@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 use stkcraft_trace::function_result;
 
+mod lighting;
+pub use lighting::{AccessEndpoint, LIGHTING_ACCESS_LEMMA, LightingCondition, LightingFilter, SunSource, lighting_contract};
+
 pub const ADAPTIVE_ALGORITHM: &str = "access-v2";
 pub const FIXED_ALGORITHM: &str = "access-v1";
 pub const MAX_SAMPLES: u64 = 1_000_000;
@@ -76,4 +79,7 @@ pub struct GeometryUsage {
     pub nadir: u64,
     #[serde(rename = "coincidentProbes")]
     pub degenerate: u64,
+    /// Each requested endpoint is classified once per probe, even on a zero-length ray.
+    #[serde(rename = "lightingTests", default, skip_serializing_if = "lighting::is_zero")]
+    pub lighting_tests: u64,
 }
