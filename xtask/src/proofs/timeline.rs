@@ -341,7 +341,7 @@ mod tests {
         assert!(p.lean.contains("Stkcraft.pairSummary"));
         assert!(!p.lean.contains("Europe"));
         assert!(p.lean.contains("(564651489258 : ℤ) + 757211608887 = 1321863098145"));
-        assert_eq!(p.output["difference"]["contextSha256"], "01d1cfa42b0d1b26a92b1ae40d0771e93f96dc9f50858e74f56c1c0e8e9110f4");
+        assert_eq!(p.output["difference"]["contextSha256"], "a869e1d3ba157a4ae4bbcdeec851ac4af3b8da50ed03f9640ee4f67e871a5cd6");
         let bytes = fs::read(path).unwrap();
         let audit = checked_durations(&bytes, digest).unwrap();
         let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
@@ -363,7 +363,7 @@ mod tests {
         let digest = replay.digest;
         let result = requests(&[path.to_str().unwrap().to_owned(), digest.to_owned()], Scope::Timeline, None).unwrap();
         let claim = &result[0];
-        assert_eq!(claim.output["ordinalSelection"]["contextSha256"], "71d76e55058ed0982d20ac51a47bdc64c6b9d4f6a0defd70442a38eb74179bd3");
+        assert_eq!(claim.output["ordinalSelection"]["contextSha256"], "551ebcdb3efc3d0bb2a0e02e80b240d3c187c4a1b30b1293ebcfd98ad4617d64");
         assert_eq!(claim.lean.matches("Stkcraft.ordinalCut true 2 matched").count(), 8);
         assert!(claim.lean.contains("matched.length = 7 ∧ kept.map Prod.fst = ([6, 7] : List ℕ)"));
         assert_eq!(claim.lean.matches(".foldr (· + ·) (0 : ℤ)").count(), 8);
@@ -386,7 +386,7 @@ mod tests {
         let args = [path.to_str().unwrap().to_owned(), replay.digest.to_owned()];
         let t = 5_143_532_409_668;
         let result = requests(&args, Scope::Timeline, Some(GapRule::KeepAtLeast(t))).unwrap();
-        assert_eq!(result[0].output["gapGrouping"]["contextSha256"], "e7b9f83ed81d8c9fc2412be12e5e4ea12abfc442378efa2ee01053caa51cbb1c");
+        assert_eq!(result[0].output["gapGrouping"]["contextSha256"], "b94769a34d25bbe896dc788c038a5e829ed60fd243c1d0838d4d7c2d88be2bcb");
         assert!(result[0].lean.contains("Stkcraft.gapTrace true 5143532409668 1"));
         for mode in [None, Some(GapRule::KeepAtMost(t)), Some(GapRule::KeepAtLeast(t + 1))] {
             assert!(requests(&args, Scope::Timeline, mode).is_err());

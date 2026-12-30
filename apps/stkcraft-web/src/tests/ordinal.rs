@@ -1,12 +1,13 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires the P2bi Rust and read-only MCP CIO archive"]
 fn ordinal_bound_reply_preserves_full_download() {
     let root = std::path::PathBuf::from(std::env::var_os("STKCRAFT_P2BI_DIR").unwrap());
     let bytes = std::fs::read(root.join("cio-2.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "cc451e076c03db00f1f230f3a07d6bf19a43b29d8ec5665d768c4a5eedbd5697");
-    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (data, bytes) = replay::solve(&bytes);
     let (mut v, mut req) = duration::setup("cio", &data);
     req.params["lastIntervals"] = json!(6);
     req.params["minimumDurationNs"] = json!("600000000000");
@@ -57,6 +58,7 @@ fn indexed_requests_never_downgrade_or_borrow_extra_fields() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn inspect(v: &mut View, index: &Value) -> [usize; 5] {
     use crate::timeline::Kind;
     let mut totals = [0usize; 5];
@@ -112,6 +114,7 @@ fn inspect(v: &mut View, index: &Value) -> [usize; 5] {
     totals
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires original P2ay complete replies and 20 P2bi Rust/MCP exports"]
 fn local_and_bound_selections_agree_on_every_archive_and_page() {
@@ -124,13 +127,12 @@ fn local_and_bound_selections_agree_on_every_archive_and_page() {
         ("europe", "e98764370bd1e23d3944a5dc833009acf41e030cee48ba134e4af5ceba0e5a4d"),
         ("cio", "fac8602c0db4f1903495383947bdf37b763db0d86fdbd6e645be99a5884328a4"),
     ] {
-        let original = std::fs::read(root("STKCRAFT_P2AY_DIR").join(format!("{tag}.json"))).unwrap();
-        let base: Value = serde_json::from_slice(&original).unwrap();
+        let (base, original) = replay::base(tag);
         let mut hash = Sha256::new();
         for (case, (seconds, last, n)) in [("", false, 1), ("0.000000001", true, 2), ("600", true, 6), ("", false, 20001)].into_iter().enumerate() {
             let raw = std::fs::read(root("STKCRAFT_P2BI_DIR").join(format!("{tag}-{case}.json"))).unwrap();
             hash.update(Sha256::digest(&raw));
-            let data: Value = serde_json::from_slice(&raw).unwrap();
+            let (data, raw) = replay::solve(&raw);
             let index = &data["intervalReport"]["ordinalSelection"];
             let mut parent = data.clone();
             let report = parent["intervalReport"].as_object_mut().unwrap();
@@ -180,6 +182,7 @@ fn local_and_bound_selections_agree_on_every_archive_and_page() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires the P2bi Rust/MCP CIO archive"]
 fn invalid_cuts_stale_jobs_and_rehashed_rows_never_replace_verified_data() {
@@ -201,7 +204,7 @@ fn invalid_cuts_stale_jobs_and_rehashed_rows_never_replace_verified_data() {
     let root = std::path::PathBuf::from(std::env::var_os("STKCRAFT_P2BI_DIR").unwrap());
     let bytes = std::fs::read(root.join("cio-2.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "cc451e076c03db00f1f230f3a07d6bf19a43b29d8ec5665d768c4a5eedbd5697");
-    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (data, bytes) = replay::solve(&bytes);
     let (mut v, mut req) = duration::setup("cio", &data);
     req.params["lastIntervals"] = json!(6);
     req.params["minimumDurationNs"] = json!("600000000000");

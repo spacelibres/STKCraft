@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::panel::workspace::Frame;
 use stkcraft_render::universe::{CameraButton, CameraInput, EarthViewport, WheelUnit};
 
@@ -85,6 +86,7 @@ fn project_shell_is_shared_before_any_result_and_has_no_invented_geometry() {
     assert!(v.camera_action("ui.camera.home"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires pinned ISS project states in STKCRAFT_WEB_CHECK and original P2ay replies"]
 fn iss_project_frame_and_timeline_share_object_identity_and_epoch() {
@@ -102,7 +104,7 @@ fn iss_project_frame_and_timeline_share_object_identity_and_epoch() {
         let source: Value = serde_json::from_slice(&raw).unwrap();
         let original = std::fs::read(std::path::PathBuf::from(std::env::var_os("STKCRAFT_P2AY_DIR").unwrap()).join(format!("{tag}.json"))).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&original)), source["parent"]);
-        let data: Value = serde_json::from_slice(&original).unwrap();
+        let (data, original) = replay::solve(&original);
         let (mut v, req) = duration::setup(tag, &data);
         v.scene = source["scene"].clone();
         for o in source["objects"]["objects"].as_array().unwrap() {

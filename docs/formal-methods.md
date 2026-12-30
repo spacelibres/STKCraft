@@ -4,6 +4,22 @@
 
 STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-mathlib`）与**形式化规范/证明**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，`stkcraft-formal`）。mathlib4 是形式化数学库，不是数值库，也没有可被 Rust 直接调用的运行时——把它当“数学依赖”嵌入产品会带来 GB 级工具链、分钟级构建和不可控的运行时，因此只作为**开发期证明层**。
 
+## 历史时间轴回放
+
+历史响应的文件摘要可以核对原件。证明输入更新后，旧的访问上下文不再适用于新的任务。保留原件，使用原始工程、同一 OEM、地球定向数据和原查询重新求解。不要改写历史响应或把旧的来源序号带入新请求。
+
+同一站点的视线条件与最低仰角条件可分别生成两条轨道。来源按端点和上下文摘要排序，摘要改变时两条轨道可能互换序号。比较时先要求保存的视图和筛选条件一致，再在每份结果内按端点和上下文摘要将来源与轨道一一对应。只有比较副本按轨道顺序核对各层的时长、边沿、差集操作数和偏移来源。下载、MCP 与 Lean 仍使用重算的原始字节。
+
+以下离线用例需要事先保留的固定输入。工程目录由 `STKCRAFT_P2AZ_DIR` 指定，轨道和每日地球定向文件分别由 `STKCRAFT_ISS_OEM_XML` 和 `STKCRAFT_IERS_A` 指定。网页回放还需要 `STKCRAFT_ISS_CIO_PROJECT`、`STKCRAFT_CIO_DIR`、`STKCRAFT_ISS_TIMELINE` 和 `STKCRAFT_WEB_CHECK`。按原归档批次设置 `STKCRAFT_P2XX_DIR`，XX 取 AT、AW、AY、BF、BI、BM、BP、BR、BS、BW 和 BX。各测试保留独立的原件或批次摘要。缺少输入时不得用示例替代。
+
+```text
+cargo test --release --locked --offline -p stkcraft-engine --lib param_spec_tests:: -- --include-ignored
+cargo test --release --locked --offline -p stkcraft-web --lib -- --include-ignored
+cargo test --release --locked --offline -p xtask proofs:: -- --include-ignored
+```
+
+xtask 测试检查命题生成以及 Rust 和 MCP 的一致性。Lean 需要单独运行，输入当前响应及独立留存的摘要。上述分组用例使用 `cargo xtask lean --groups at-least 5143532409668 <file> <sha256>`，阈值单位为 TAI 纳秒。
+
 ## P2eq
 
 [固定来源](https://github.com/spacelibres/STKCraft-MathLib4/blob/98e4d3a6730adff2608dee5c23701f6da65f6e12/formal/Stkcraft/Scientific.lean)中，`Stkcraft.orbital_ntc` 假设 RIC 已正交归一，证明平面旋转保长且可逆。若速度在 R、I 的单位分量为 u、v，且 v 为正，N、T 分量为 vR−uI、uR+vI。`Stkcraft.sampled_secants` 证明对二次多项式，左、右时间间隔 l、r 为正时，左右差商的加权和恰等于中心导数。权重为 r/(l+r)、l/(l+r)。采样轨道的误差上界、近径向条件和浮点实现仍待证。

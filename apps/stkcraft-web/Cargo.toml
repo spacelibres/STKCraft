@@ -23,6 +23,12 @@ serde_json.workspace = true
 sha2.workspace = true
 serde.workspace = true
 
+# Reopen the pinned source projects for native archive tests only.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+anyhow.workspace = true
+stkcraft-engine.workspace = true
+stkcraft-modules.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 stkcraft-compute-web.workspace = true
 wasm-bindgen.workspace = true

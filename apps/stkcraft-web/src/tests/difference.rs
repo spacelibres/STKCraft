@@ -1,14 +1,17 @@
 //! Use the same byte-pinned Rust and read-only MCP responses as the native lanes.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn europe() -> Value {
     let root = PathBuf::from(std::env::var_os("STKCRAFT_P2BP_DIR").unwrap());
     let raw = std::fs::read(root.join("europe-1-2.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&raw)), "21d6c01d267a68ab6d439ca411552935a9b270ebc17dc69dad06cc57858b6509");
-    serde_json::from_slice(&raw).unwrap()
+    replay::solve(&raw).0
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires the P2bp Europe ISS response"]
 fn web_pair_requires_an_exact_request() {
@@ -26,6 +29,7 @@ fn schema() -> Value {
     json!({"properties":{"includeTransitions":{"type":"boolean"},"leftSource":{"type":"integer"},"rightSource":{"type":"integer"},"expectedSourceSetSha256":{"type":"string"},"keepGapsAtLeastNs":{"type":"string"},"firstIntervals":{"type":"integer"},"lastIntervals":{"type":"integer"},"minimumDurationNs":{"type":"string"}}})
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2br Europe combined Rust and read-only MCP reply"]
 fn web_pair_and_group_recovery_preserves_independent_indexes() {
@@ -33,7 +37,8 @@ fn web_pair_and_group_recovery_preserves_independent_indexes() {
     let raw = std::fs::read(root.join("europe-joined.json")).unwrap();
     let pin = "80090240266618a0102fb99bfc1a2e2d77ab2440a364461469835d0547ff88cc";
     assert_eq!(format!("{:x}", Sha256::digest(&raw)), pin);
-    let data: Value = serde_json::from_slice(&raw).unwrap();
+    let (data, raw) = replay::solve(&raw);
+    let pin = format!("{:x}", Sha256::digest(&raw));
     let (mut view, mut req) = duration::setup("europe", &data);
     req.params["leftSource"] = json!(1);
     req.params["rightSource"] = json!(2);
@@ -85,6 +90,7 @@ fn web_pair_empty_state_rejects_controls_and_partial_selectors() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn pick(view: &mut View, a: usize, b: usize) {
     let pair = |v: &View| {
         let p = v.model.as_ref().unwrap().pair.as_ref().unwrap();
@@ -107,6 +113,7 @@ fn pick(view: &mut View, a: usize, b: usize) {
     assert_eq!(pair(view), (a, b));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn check_rows(v: &mut View, index: &Value, name: &str, emit: bool) -> [usize; 4] {
     let board = v.board();
     assert_eq!(board.matches("data-series=").count(), 3);
@@ -164,23 +171,15 @@ fn check_rows(v: &mut View, index: &Value, name: &str, emit: bool) -> [usize; 4]
     totals
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "uses all five P2ay ISS originals and 54 P2bp Rust/MCP archives"]
 fn web_pair_all_windows_pages_and_local_reprojection() {
-    let base = PathBuf::from(std::env::var_os("STKCRAFT_P2AY_DIR").unwrap());
     let root = PathBuf::from(std::env::var_os("STKCRAFT_P2BP_DIR").unwrap());
     let mut cases = vec![];
     let mut hash = Sha256::new();
-    for (tag, digest) in [
-        ("clip", "f23b60eb14991b86b7cf5c545961eb19d750acded4884b8b3f4004e41c5faa18"),
-        ("plain", "86a0b6274d854296b9d92bf4ad3651e05024a9f3e3ab2bc369216ae970523af1"),
-        ("first", "7a89c842dfb64ca1696d1da9f6ea6466277c0392e1fa9eb591421f1168b6e461"),
-        ("europe", "715bbfd1b712caefa66d0504900d2eded2df0850e324bd60c8e382cf175f5813"),
-        ("cio", "7f08a9c7ab4548cf5d98a91bdf4cd10e0336aabd548ae8ffe4ff277be42a5c08"),
-    ] {
-        let bytes = std::fs::read(base.join(format!("{tag}.json"))).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), digest);
-        let data: Value = serde_json::from_slice(&bytes).unwrap();
+    for tag in ["clip", "plain", "first", "europe", "cio"] {
+        let (data, bytes) = replay::base(tag);
         let n = data["tracks"].as_array().unwrap().len();
         let mut responses = vec![];
         for a in 1..=n {
@@ -205,7 +204,10 @@ fn web_pair_all_windows_pages_and_local_reprojection() {
         local.publish(&req, data, None, false).unwrap();
         assert!(local.pair_action("pair"));
         for (name, a, b, raw) in responses {
-            let incoming: Value = serde_json::from_slice(&raw).unwrap();
+            let archive: Value = serde_json::from_slice(&raw).unwrap();
+            let (incoming, raw) = replay::solve(&raw);
+            let a = replay::source(&archive, &incoming, a);
+            let b = replay::source(&archive, &incoming, b);
             assert!(incoming["tracks"] == local.data["tracks"]);
             assert_eq!(incoming["view"], local.data["view"]);
             let index = &incoming["intervalReport"]["difference"];
@@ -244,6 +246,7 @@ fn web_pair_all_windows_pages_and_local_reprojection() {
     assert_eq!(totals, [54, 24, 8, 162, 480, 86, 204]);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2bp Europe and P2ay ISS archives"]
 fn web_pair_recovery_rejects_rehashed_changes_and_preserves_the_original() {

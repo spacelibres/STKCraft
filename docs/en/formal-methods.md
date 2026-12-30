@@ -4,6 +4,22 @@
 
 STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4), `stkcraft-formal`). mathlib4 is a formal mathematics library, not a numerical library, and has no runtime directly callable from Rust — embedding it as a "math dependency" would bring a GB-scale toolchain, minute-scale builds and an uncontrollable runtime, so it is used only as a **development-time proof layer**.
 
+## Replaying historical timelines
+
+An archive digest identifies the original file. When proof inputs change, old access contexts no longer identify the new job. Keep the original and solve the same query from its project, OEM and Earth orientation data. Never edit an archive or reuse an old source ordinal in a new request.
+
+A single station can have a line-of-sight track and another with an elevation mask. Sorting by endpoints and context digest can exchange their source numbers. First require identical saved views and filters. Match sources one to one with tracks by endpoints and context digest within each response. Only comparison copies use track order to check durations, edges, difference operands and offset sources. Downloads, MCP and Lean use the original bytes of the new solve.
+
+These offline tests require retained, pinned inputs. Set `STKCRAFT_P2AZ_DIR` to the project directory and `STKCRAFT_ISS_OEM_XML` and `STKCRAFT_IERS_A` to the selected orbit and daily Earth orientation files. Browser tests also need `STKCRAFT_ISS_CIO_PROJECT`, `STKCRAFT_CIO_DIR`, `STKCRAFT_ISS_TIMELINE` and `STKCRAFT_WEB_CHECK`. Set `STKCRAFT_P2XX_DIR` for each archive batch, replacing XX with AT, AW, AY, BF, BI, BM, BP, BR, BS, BW and BX. The tests retain independent file or batch digests. Never substitute samples for missing inputs.
+
+```text
+cargo test --release --locked --offline -p stkcraft-engine --lib param_spec_tests:: -- --include-ignored
+cargo test --release --locked --offline -p stkcraft-web --lib -- --include-ignored
+cargo test --release --locked --offline -p xtask proofs:: -- --include-ignored
+```
+
+The xtask tests check claim generation and Rust/MCP agreement. Run Lean separately on the current responses with their independently retained digests. For the grouped example use `cargo xtask lean --groups at-least 5143532409668 <file> <sha256>`. The threshold is in TAI nanoseconds.
+
 ## P2eq
 
 In the [pinned source](https://github.com/spacelibres/STKCraft-MathLib4/blob/98e4d3a6730adff2608dee5c23701f6da65f6e12/formal/Stkcraft/Scientific.lean), `Stkcraft.orbital_ntc` assumes an orthonormal RIC frame. For unit velocity components u,v along R,I with v positive, the normal and tangential components are vR−uI and uR+vI. The in-plane rotation preserves length and has an inverse. For positive steps l,r and a quadratic, `Stkcraft.sampled_secants` proves that weighting the two secants by r/(l+r) and l/(l+r) gives the center derivative. Orbital sampling error, the nearly radial limit and binary64 correspondence remain open.

@@ -1,4 +1,4 @@
-//! Only pinned P2bw and P2bx engine and MCP replies, including their unmodified bytes.
+//! Compare pinned P2bw and P2bx archives before checking the fresh download bytes.
 use super::*;
 use crate::timeline::Kind;
 use stkcraft_compute_api::timeline::durations::{IntervalEnd, IntervalLimit};
@@ -8,7 +8,7 @@ use stkcraft_compute_api::timeline::durations::{IntervalEnd, IntervalLimit};
 fn gap_extrema_reject_unrequested_and_rehashed_edges() {
     let bytes = std::fs::read(std::path::PathBuf::from(std::env::var_os("STKCRAFT_P2BX_DIR").unwrap()).join("europe.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "6c2c9bcbeed93296f3b33069770fd88887625405aaa43c7acad5a07a54762373");
-    let mut data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (mut data, bytes) = replay::solve(&bytes);
     let (mut view, mut req) = duration::setup("europe", &data);
     req.params["includeIntervalExtrema"] = json!(true);
     assert!(view.publish(&req, data.clone(), None, false).is_err());
@@ -47,7 +47,7 @@ fn extrema_full_lanes_and_atomic_downloads() {
     ] {
         let raw = std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2BW_DIR").unwrap()).join(format!("{tag}.json"))).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&raw)), hash);
-        let data: Value = serde_json::from_slice(&raw).unwrap();
+        let (data, raw) = replay::solve(&raw);
         let (mut v, mut req) = duration::setup(tag, &data);
         let schema = json!({"properties":{"includeTransitions":{"type":"boolean"},"includeIntervalExtrema":{"type":"boolean"}}});
         assert!(v.publish(&req, data.clone(), None, false).is_err());
@@ -60,7 +60,8 @@ fn extrema_full_lanes_and_atomic_downloads() {
             let bytes = std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2BW_DIR").unwrap()).join("joined.json")).unwrap();
             let pin = "5675ea835d0cbad49df336b85dd1fa9f66997055fda4b54d8a051ad77ef43e28";
             assert_eq!(format!("{:x}", Sha256::digest(&bytes)), pin);
-            let mut combined: Value = serde_json::from_slice(&bytes).unwrap();
+            let (mut combined, bytes) = replay::solve(&bytes);
+            let pin = format!("{:x}", Sha256::digest(&bytes));
             let (mut both, mut r) = duration::setup(tag, &combined);
             r.params.as_object_mut().unwrap().extend(
                 json!({

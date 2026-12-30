@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.143] - 2026-12-30
+
+### Changes
+
+- Share project verification and source matching across engine, browser and proof tests. The two MATM filters can exchange positions when evidence changes. Each keeps its own windows, total duration, edges and operands.
+
+### Migration
+
+- Preserve archived bytes and independent digests. Recompute current results with the original ISS OEM, IERS inputs and verified projects. The project format, runtime and service permissions are unchanged.
+
+### Validation
+
+- Reproduced 21 browser failures and eight proof replay failures on 0.1.142. Tested two filters with the same endpoints, compared seven new Rust and read-only MCP responses byte for byte and checked rejection of stale digests and altered sources.
+
+### Limitations
+
+- Archived cases require local pinned inputs. Integer interval proofs do not establish orbit accuracy, event completeness or measured STK equivalence.
+
 ## [0.1.142] - 2026-12-30
 
 ### Changes

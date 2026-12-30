@@ -218,6 +218,7 @@ pub(super) fn check_report(
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires the P2at European ISS four-track archive"]
     fn a_consistent_digest_alone_does_not_validate_event_bounds() {
@@ -226,7 +227,7 @@ mod tests {
         let bytes = std::fs::read(file).unwrap();
         use sha2::{Digest, Sha256};
         assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "f1ce68a79e7212fbf5394ec1daa3f25f627a90cae41070bad1972784fb5c7f8f");
-        let original: Value = serde_json::from_slice(&bytes).unwrap();
+        let (original, _) = crate::tests::replay::solve(&bytes);
         let epoch = Epoch::from_parts(serde_json::from_value(original["intervalReport"]["epochTai"].clone()).unwrap()).unwrap();
         let source = &original["tracks"][0];
         let check = |v: &Value| check_track(v, &mut serde_json::from_value(v.clone()).unwrap(), epoch, (0., 1440.), 60., 0.001);
