@@ -541,6 +541,56 @@ fn real_source_difference_is_independent_of_filtered_lanes() {
 }
 
 #[test]
+fn object_accessors_trace_each_result_without_display_names() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let scene = engine.require_scenario_mut().unwrap();
+    scene.set_constellation("UnloggedNetwork", vec![], true).unwrap();
+    let objects = scene.objects();
+    let (_, log) = traced(|| {
+        assert_eq!(scene.objects().len(), scene.total_objects());
+        assert!(scene.object("UnloggedNetwork").is_some());
+        assert!(scene.object("UnloggedMissing").is_none());
+        for &o in &objects {
+            let _ = (o.name(), o.kind(), o.parent(), o.color());
+        }
+    });
+    assert!(log.iter().any(|v| v["function"] == "scenario::Scenario::object" && v["output"]["found"] == false));
+    assert!(log.iter().any(|v| v["function"] == "scenario::Scenario::object" && v["output"]["found"] == true));
+    for key in ["objects", "total_objects"] {
+        assert!(log.iter().any(|v| v["function"] == format!("scenario::Scenario::{key}") && v["output"]["count"] == objects.len()));
+    }
+    for o in objects {
+        for (key, expected) in [
+            ("name", json!({"name_bytes":o.name().len()})),
+            ("kind", json!({"kind":o.kind().as_str()})),
+            ("parent", json!({"has_parent":o.parent().is_some(),"parent_bytes":o.parent().map(str::len)})),
+            ("color", json!({"rgb":o.color()})),
+        ] {
+            let mut events = log.iter().filter(|v| v["function"] == format!("scenario::ObjectRef::{key}") && v["input"]["object_id"] == o.id());
+            assert_eq!(events.next().map(|v| &v["output"]), Some(&expected), "{key}");
+            assert!(events.next().is_none());
+        }
+    }
+    let text = serde_json::to_string(&log).unwrap();
+    for name in ["Unlogged", ISS, GPS, "Goldstone", "Madrid", "Target-A"] {
+        assert!(!text.contains(name));
+    }
+    let group = scene.object("UnloggedNetwork").unwrap();
+    let (_, repeated) = traced(|| {
+        for _ in 0..=stkcraft_trace::MAX_RECORDS_PER_FUNCTION {
+            let _ = (group.name(), group.kind(), group.parent(), group.color());
+        }
+    });
+    for key in ["name", "kind", "parent", "color"] {
+        assert_eq!(
+            repeated.iter().filter(|v| v["function"] == format!("scenario::ObjectRef::{key}")).count(),
+            stkcraft_trace::MAX_RECORDS_PER_FUNCTION as usize
+        );
+    }
+}
+
+#[test]
 fn constellation_traces_keep_names_private_on_success_and_rejection() {
     let mut e = sample();
     let (a, b) = {

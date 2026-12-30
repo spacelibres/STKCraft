@@ -24,6 +24,8 @@
 
 一次查询将 1–8 名成员展开为临时轨道，统一应用 `filters`。`role: "from"` 表示成员指向对端，`"to"` 表示对端指向成员。`any` 要求至少一个成员可见，`all` 要求全部成员同时可见。仅 `atLeast` 需要且允许提供 `minimumObjects`，取值为 1 至成员数。核对返回的 ID 和 `intervalReport.coincidence`。查询不保存视图。另用 `timeline.set` 保存的轨道是当时的快照，不会随成员编辑自动更新。
 
+显式 `filters.minElevationDeg` 在访问起点按 WGS84 椭球法线计算。若要对各站施加最低仰角，把地面站编入星座，令 `role` 为 `from`。反向时显式条件会施加在卫星端。站点本身的仰角遮罩无论方向均生效。
+
 ## object.relative
 
 本地受信任的工程使用 `stkcraft-cli mcp --read-only --project <file>`。内置示例可以这样查询。

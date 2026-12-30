@@ -96,6 +96,7 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
+    /// The runtime trace boundary is `ObjectRef::kind`. This constant lookup performs no I/O.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Satellite => "satellite",
@@ -910,40 +911,61 @@ impl<'a> ObjectRef<'a> {
     }
 
     pub fn name(self) -> &'a str {
-        match self {
+        let name = match self {
             Self::Satellite(object) => &object.name,
             Self::Facility(object) => &object.name,
             Self::Target(object) => &object.name,
             Self::Sensor(object) => &object.name,
             Self::Constellation(object) => &object.name,
-        }
+        };
+        // Display names can contain private mission identifiers. Trace only the UTF-8 length.
+        stkcraft_trace::function_result(
+            "scenario::ObjectRef::name",
+            || stkcraft_trace::json!({"input":{"object_id":self.id()},"output":{"name_bytes":name.len()}}),
+        );
+        name
     }
 
     pub fn kind(self) -> ObjectKind {
-        match self {
-            Self::Satellite(_) => ObjectKind::Satellite,
-            Self::Facility(_) => ObjectKind::Facility,
-            Self::Target(_) => ObjectKind::Target,
-            Self::Sensor(_) => ObjectKind::Sensor,
-            Self::Constellation(_) => ObjectKind::Constellation,
-        }
+        let (kind, id) = match self {
+            Self::Satellite(o) => (ObjectKind::Satellite, o.object_id),
+            Self::Facility(o) => (ObjectKind::Facility, o.object_id),
+            Self::Target(o) => (ObjectKind::Target, o.object_id),
+            Self::Sensor(o) => (ObjectKind::Sensor, o.object_id),
+            Self::Constellation(o) => (ObjectKind::Constellation, o.object_id),
+        };
+        stkcraft_trace::function_result(
+            "scenario::ObjectRef::kind",
+            || stkcraft_trace::json!({"input":{"object_id":id},"output":{"kind":kind.as_str()}}),
+        );
+        kind
     }
 
     pub fn parent(self) -> Option<&'a str> {
-        match self {
+        let parent = match self {
             Self::Satellite(_) | Self::Facility(_) | Self::Target(_) | Self::Constellation(_) => None,
-            Self::Sensor(object) => Some(&object.parent),
-        }
+            Self::Sensor(object) => Some(object.parent.as_str()),
+        };
+        stkcraft_trace::function_result(
+            "scenario::ObjectRef::parent",
+            || stkcraft_trace::json!({"input":{"object_id":self.id()},"output":{"has_parent":parent.is_some(),"parent_bytes":parent.map(str::len)}}),
+        );
+        parent
     }
 
     pub fn color(self) -> [u8; 3] {
-        match self {
+        let color = match self {
             Self::Satellite(object) => object.color,
             Self::Facility(object) => object.color,
             Self::Target(object) => object.color,
             Self::Sensor(object) => object.color,
             Self::Constellation(object) => object.color,
-        }
+        };
+        stkcraft_trace::function_result(
+            "scenario::ObjectRef::color",
+            || stkcraft_trace::json!({"input":{"object_id":self.id()},"output":{"rgb":color}}),
+        );
+        color
     }
 
     pub fn info(self) -> ObjectInfo {
@@ -1519,7 +1541,12 @@ impl Scenario {
     }
 
     pub fn total_objects(&self) -> usize {
-        self.satellites.len() + self.facilities.len() + self.targets.len() + self.sensors.len() + self.constellations.len()
+        let count = self.satellites.len() + self.facilities.len() + self.targets.len() + self.sensors.len() + self.constellations.len();
+        stkcraft_trace::function_result("scenario::Scenario::total_objects", || {
+            stkcraft_trace::json!({"input":{"satellites":self.satellites.len(),"facilities":self.facilities.len(),"targets":self.targets.len(),
+            "sensors":self.sensors.len(),"constellations":self.constellations.len()},"output":{"count":count}})
+        });
+        count
     }
 
     pub fn has_name(&self, name: &str) -> bool {
@@ -1538,6 +1565,10 @@ impl Scenario {
         objects.extend(self.targets.iter().map(ObjectRef::Target));
         objects.extend(self.sensors.iter().map(ObjectRef::Sensor));
         objects.extend(self.constellations.iter().map(ObjectRef::Constellation));
+        stkcraft_trace::function_result(
+            "scenario::Scenario::objects",
+            || stkcraft_trace::json!({"input":{"constellations":self.constellations.len()},"output":{"count":objects.len()}}),
+        );
         objects
     }
 
@@ -1567,20 +1598,20 @@ impl Scenario {
     }
 
     pub fn object(&self, name: &str) -> Option<ObjectRef<'_>> {
-        if let Some(object) = self.satellites.iter().find(|object| object.name == name) {
-            return Some(ObjectRef::Satellite(object));
-        }
-        if let Some(object) = self.facilities.iter().find(|object| object.name == name) {
-            return Some(ObjectRef::Facility(object));
-        }
-        if let Some(object) = self.targets.iter().find(|object| object.name == name) {
-            return Some(ObjectRef::Target(object));
-        }
-        self.sensors
+        let found = self
+            .satellites
             .iter()
             .find(|object| object.name == name)
-            .map(ObjectRef::Sensor)
-            .or_else(|| self.constellations.iter().find(|o| o.name == name).map(ObjectRef::Constellation))
+            .map(ObjectRef::Satellite)
+            .or_else(|| self.facilities.iter().find(|o| o.name == name).map(ObjectRef::Facility))
+            .or_else(|| self.targets.iter().find(|o| o.name == name).map(ObjectRef::Target))
+            .or_else(|| self.sensors.iter().find(|o| o.name == name).map(ObjectRef::Sensor))
+            .or_else(|| self.constellations.iter().find(|o| o.name == name).map(ObjectRef::Constellation));
+        stkcraft_trace::function_result(
+            "scenario::Scenario::object",
+            || stkcraft_trace::json!({"input":{"name_bytes":name.len()},"output":{"found":found.is_some(),"object_id":found.map(ObjectRef::id)}}),
+        );
+        found
     }
 
     pub fn satellite(&self, name: &str) -> Result<&Satellite, ScenarioError> {

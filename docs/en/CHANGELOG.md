@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.142] - 2026-12-30
+
+### Changes
+
+- Trace object names by byte length, kinds, parent presence and length, RGB, counts and lookups at their own DEBUG boundaries. Clarify the origin of an explicit elevation filter in directed group access.
+
+### Migration
+
+- Retain the 0.1.141 project extension and P2er interfaces. No numerical model changes.
+
+### Validation
+
+- Reproduced missing records, then checked each accessor for all five types, unsuccessful lookup, name privacy and per-function bounds.
+
+### Limitations
+
+- Extra checks on 0.1.140 and 0.1.141 both found 21 failing web archive tests and 8 failing proof replay tests. Both produced the same seven result digests for the latter. Original archives and acceptance criteria remain intact. STK oracle accuracy remains unmeasured.
+
 ## [0.1.141] - 2026-12-30
 
 ### Changes

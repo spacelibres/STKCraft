@@ -24,6 +24,8 @@ Read `object.list` in the current local project. Use the actual `objectId` of ea
 
 A query expands 1–8 members into transient tracks with common `filters`. With `role: "from"` each member sends to the anchor. With `"to"` the anchor sends to each member. The restrictions `any` and `all` require one and all members respectively. Only `atLeast` accepts and requires `minimumObjects` between one and the member count. Inspect `intervalReport.coincidence` and the returned IDs. The query does not save a view. A separate `timeline.set` saves a snapshot of the tracks and will not follow later membership edits.
 
+An explicit `filters.minElevationDeg` uses the source endpoint's WGS84 normal. To apply a minimum elevation at each station, put the stations in the group and choose `role` equal to `from`. Reversing this direction puts the explicit constraint at the satellite. Site elevation masks apply in both directions.
+
 ## object.relative
 
 Use a trusted local project with `stkcraft-cli mcp --read-only --project <file>`. In the built-in sample, request
