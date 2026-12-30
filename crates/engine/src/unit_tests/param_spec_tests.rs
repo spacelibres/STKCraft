@@ -611,6 +611,9 @@ fn chain_traces_distinguish_failures_without_names() {
         e.execute("chain.access", &json!({"name":name})).unwrap();
         assert!(e.execute("chain.access", &json!({"name":name,"includeTransitions":0})).is_err());
     });
+    let history: Vec<_> = log.iter().filter(|row| row["function"] == "engine::is_history_mutation").collect();
+    assert!(history.iter().any(|row| row["input"]["command"] == "chain.set" && row["output"]["mutation"] == true));
+    assert!(history.iter().any(|row| row["input"]["command"].is_null() && row["output"]["mutation"] == false));
     for id in ["engine::cmd_create_chain", "engine::cmd_set_chain", "engine::cmd_chain_access"] {
         let events = log.iter().filter(|e| e["function"] == id).collect::<Vec<_>>();
         assert!(events.iter().any(|e| e["error"].is_null()), "{id}");

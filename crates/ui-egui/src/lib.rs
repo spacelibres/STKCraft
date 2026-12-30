@@ -356,14 +356,16 @@ fn scenario_body_label(body: BodyId) -> &'static str {
 }
 
 fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
-    match kind {
+    let label = match kind {
         ObjectKind::Satellite => language.t("Satellites"),
         ObjectKind::Facility => language.t("Facilities"),
         ObjectKind::Target => language.t("Targets"),
         ObjectKind::Sensor => language.t("Sensors"),
         ObjectKind::Chain => language.t("Chains"),
         ObjectKind::Constellation => language.t("Constellations"),
-    }
+    };
+    stkcraft_trace::function_result("ui::kind_label", || json!({"input":{"language":language.code(),"kind":kind.as_str()},"output":{"label":label}}));
+    label
 }
 
 fn requested_body_from_args() -> Option<CentralBody> {
@@ -378,14 +380,16 @@ fn requested_body_from_args() -> Option<CentralBody> {
 }
 
 fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
-    match kind {
+    let label = match kind {
         ObjectKind::Satellite => language.t("Satellite"),
         ObjectKind::Facility => language.t("Facility"),
         ObjectKind::Target => language.t("Target"),
         ObjectKind::Sensor => language.t("Sensor"),
         ObjectKind::Chain => language.t("Chain"),
         ObjectKind::Constellation => language.t("Constellation"),
-    }
+    };
+    stkcraft_trace::function_result("ui::kind_text", || json!({"input":{"language":language.code(),"kind":kind.as_str()},"output":{"label":label}}));
+    label
 }
 
 /// Synchronous scene options from `Engine::scene_inputs` (scene states plus orbit data from

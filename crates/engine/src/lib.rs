@@ -2033,7 +2033,7 @@ impl Engine {
 }
 
 fn is_history_mutation(id: &str) -> bool {
-    matches!(
+    let mutation = matches!(
         id,
         "satellite.set"
             | "scenario.set"
@@ -2061,7 +2061,12 @@ fn is_history_mutation(id: &str) -> bool {
             | "access.settings"
             | "kernel.bind_gm"
             | "object.import.oem"
-    )
+    );
+    stkcraft_trace::function_result(
+        "engine::is_history_mutation",
+        || json!({"input":{"command":mutation.then_some(id),"id_bytes":id.len()},"output":{"mutation":mutation}}),
+    );
+    mutation
 }
 
 fn push_limited(stack: &mut Vec<Scenario>, scenario: Scenario) {

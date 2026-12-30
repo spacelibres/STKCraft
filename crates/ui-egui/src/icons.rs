@@ -324,14 +324,16 @@ pub fn show(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Response {
 }
 
 pub fn kind_icon(kind: stkcraft_scenario::ObjectKind) -> Icon {
-    match kind {
+    let icon = match kind {
         stkcraft_scenario::ObjectKind::Satellite => Icon::Satellite,
         stkcraft_scenario::ObjectKind::Facility => Icon::Facility,
         stkcraft_scenario::ObjectKind::Target => Icon::Target,
         stkcraft_scenario::ObjectKind::Sensor => Icon::Sensor,
         stkcraft_scenario::ObjectKind::Chain => Icon::Link,
         stkcraft_scenario::ObjectKind::Constellation => Icon::Stack,
-    }
+    };
+    function_result("ui::icons::kind_icon", || json!({"input":{"kind":kind.as_str()},"output":{"icon":format!("{icon:?}")}}));
+    icon
 }
 
 #[cfg(test)]

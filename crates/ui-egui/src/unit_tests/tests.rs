@@ -2662,6 +2662,40 @@ impl stkcraft_trace::Sink for RecentTrace {
 }
 
 #[test]
+fn kind_labels_trace_the_requested_language_kind_and_static_result() {
+    let sink = Arc::new(RecentTrace::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let name = "private-relay";
+    assert_eq!(menus::focus_path(name, None).len(), 1);
+    assert_eq!(icons::kind_icon(ObjectKind::Chain), icons::Icon::Link);
+    {
+        let records = sink.0.lock().unwrap();
+        assert!(records.iter().any(|v| v["function"] == "ui::icons::kind_icon" && v["input"]["kind"] == "chain" && v["output"]["icon"] == "Link"));
+        assert!(
+            records.iter().any(|v| v["function"] == "ui::menus::focus_path" && v["input"]["id_bytes"] == name.len() && v["output"]["nodes"] == 1)
+        );
+        assert!(!serde_json::to_string(&*records).unwrap().contains(name));
+    }
+    for language in [Language::En, Language::ZhHans] {
+        for kind in [ObjectKind::Chain, ObjectKind::Satellite] {
+            let plural = kind_label(language, kind);
+            let singular = kind_text(language, kind);
+            let records = sink.0.lock().unwrap();
+            for (function, label) in [("ui::kind_label", plural), ("ui::kind_text", singular)] {
+                let row = records.iter().rev().find(|v| v["function"] == function).expect("kind DEBUG record");
+                assert_eq!(row["input"], json!({"language":language.code(),"kind":kind.as_str()}));
+                assert_eq!(row["output"], json!({"label":label}));
+            }
+        }
+    }
+    drop(guard);
+    let before = sink.0.lock().unwrap().len();
+    assert_eq!(kind_label(Language::En, ObjectKind::Chain), "Chains");
+    assert_eq!(kind_text(Language::En, ObjectKind::Chain), "Chain");
+    assert_eq!(sink.0.lock().unwrap().len(), before);
+}
+
+#[test]
 fn timeline_selection_traces_accept_and_reject_ids_without_labels() {
     let mut engine = engine_with_objects();
     engine.execute("object.rename", &json!({"name":"STATION","newName":"SITE-PRIVATE"})).unwrap();

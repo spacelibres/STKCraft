@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.145] - 2026-12-30
+
+### Changes
+
+- Trace singular and plural kind labels, icons, navigation paths and undo history decisions at DEBUG level. Record language, type, static translation, icon, path length and allowlisted command IDs. Omit project object names.
+
+### Migration
+
+- Retain the 0.1.144 chain definition and P2es interface. No change to numerical models, permissions or project format.
+
+### Validation
+
+- Reproduced missing label records in 0.1.144. Verified individual English and Chinese label records for chains and satellites, history decisions, path privacy and behavior after removing the log sink.
+
+### Limitations
+
+- This check covers the named functions. Project-wide trace coverage remains unverified. The chain time window proof does not cover orbit accuracy.
+
 ## [0.1.144] - 2026-12-30
 
 ### Changes

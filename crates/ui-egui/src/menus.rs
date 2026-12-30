@@ -181,6 +181,10 @@ pub fn focus_path(id: &str, scenario: Option<&stkcraft_scenario::Scenario>) -> V
         }
     }
     path.reverse();
+    stkcraft_trace::function_result("ui::menus::focus_path", || {
+        // Object names in the path are project data. Only record sizes and the lookup context.
+        serde_json::json!({"input":{"id_bytes":id.len(),"scenario":scenario.is_some()},"output":{"nodes":path.len()}})
+    });
     path
 }
 #[cfg(test)]
