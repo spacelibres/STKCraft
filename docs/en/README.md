@@ -241,7 +241,8 @@ STKCraft strictly follows the [storytold](https://github.com/storytold) Craft se
 - **Document conventions**: after the title, a status line (Last reviewed / Last updated / Change / Target), a final
   `## Revision history` section, quantified measured/estimated/target labels, honest gap language; progress logs use
   RFC-0017 `docs/progress.d/` fragments.
-- **Quality gates**: `cargo xtask ci` (fmt/clippy/tests/assets/layers/wasm/parity); CI calls
+- Run [orbit comparisons](orbit-comparison.md) locally. Freeze a plan before measuring and replaying. Public regressions do not count as STK measurements.
+- `cargo xtask ci` checks formatting, Clippy, tests, assets, layers, docs, knowledge and WASM. CI calls
   `storytold/craft-common-actions` uniformly.
 - **Technology stack**: pure Rust, egui (storytold fork), wgpu, chrono; no Tauri/Electron/webview.
 - **Specification baseline**: **CCSDS-first** — navigation/attitude/tracking data follows the CCSDS NDM family (496

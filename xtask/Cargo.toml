@@ -23,6 +23,11 @@ chrono.workspace = true
 semver.workspace = true
 toml_edit.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+stkcraft-formats.workspace = true
+stkcraft-engine.workspace = true
+stkcraft-scenario.workspace = true
+stkcraft-time.workspace = true
 sha2.workspace = true
 syn = { version = "2", features = ["full", "parsing", "extra-traits"] }
 stkcraft-mathlib.workspace = true
@@ -31,8 +36,9 @@ stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
 stkcraft-trace.workspace = true
 stkcraft-modules.workspace = true
 
+[target.'cfg(any(unix, windows))'.dependencies]
+file-id = "=0.2.3"
+
 [dev-dependencies]
 # Recompute historical time windows with current evidence. Never relabel an old solve.
-stkcraft-engine.workspace = true
 stkcraft-mcp.workspace = true
-stkcraft-scenario.workspace = true

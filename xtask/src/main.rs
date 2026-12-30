@@ -10,6 +10,7 @@ mod architecture;
 mod local_build;
 use local_build::{Job, managed};
 mod module_assembly;
+mod parity;
 mod proofs;
 mod versioning;
 
@@ -113,10 +114,10 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
                 }
                 managed(&repo_root(), Job::Checks, |dir| knowledge(dir, &["--check".into()]))
             }
-            "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
+            "parity" => parity::run(args).map_err(|e| e.to_string()),
             "help" | "--help" | "-h" => {
                 println!(
-                    "xtask build [--wasm]|ci|fmt|clippy|test|layers|assembly [--verify <directory>]|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
+                    "xtask build [--wasm]|parity [plan|measure|verify]|ci|fmt|clippy|test|layers|assembly [--verify <directory>]|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
                 );
                 Ok(())
             }

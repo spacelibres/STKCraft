@@ -1,5 +1,6 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 15] = [
+pub(super) const AUDITS: [(&str, &str); 16] = [
+    ("Stkcraft.module_orbit_residual", ORBIT_RESIDUAL),
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -16,6 +17,23 @@ pub(super) const AUDITS: [(&str, &str); 15] = [
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
     (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+// The Rust verifier subtracts and squares the integer coefficients before rounding.
+// u is the shared positive unit. This statement assumes correctly decoded operands.
+const ORBIT_RESIDUAL: &str = r"
+namespace Stkcraft
+
+theorem module_orbit_residual (x y z limit : ℤ) (u : ℝ)
+    (hu : 0 < u) (hl : 0 < limit) :
+    Real.sqrt (((x : ℝ) * u)^2 + ((y : ℝ) * u)^2 + ((z : ℝ) * u)^2) < (limit : ℝ) * u ↔
+      x^2 + y^2 + z^2 < limit^2 := by
+  have hp : (0 : ℝ) < limit := by exact_mod_cast hl
+  rw [Real.sqrt_lt (by positivity) (mul_pos hp hu).le, mul_pow, mul_pow, mul_pow, mul_pow,
+      ← add_mul, ← add_mul, mul_lt_mul_right (sq_pos_of_pos hu)]
+  norm_cast
+
+end Stkcraft
+";
 
 const TLE_EPOCH: &str = r"
 namespace Stkcraft

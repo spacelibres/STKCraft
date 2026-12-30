@@ -46,19 +46,80 @@ pub(super) fn local(root: &Path) -> Result<Sources> {
     })
 }
 
+// Arm cleanup immediately after exclusive creation, before even copying the
+// first source. Outputs explicitly requested by the caller live elsewhere.
+pub(super) struct Stage {
+    pub(super) path: PathBuf,
+    expected: PathBuf,
+    #[cfg(any(unix, windows))]
+    identity: file_id::FileId,
+    owned: bool,
+}
+
+impl Stage {
+    pub(super) fn clean(&mut self) -> Result<()> {
+        let owned = self.owned;
+        audited!("bundle::Stage::clean", serde_json::json!({"owned":owned}), {
+            if owned {
+                // Never follow a redirected directory into the provider or another build.
+                self.owned = false;
+                let meta = fs::symlink_metadata(&self.path)?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    ensure!(meta.file_attributes() & 0x400 == 0, "linked proof directory");
+                }
+                ensure!(meta.is_dir() && self.path.canonicalize()? == self.expected, "proof directory changed");
+                #[cfg(any(unix, windows))]
+                ensure!(file_id::get_file_id(&self.path)? == self.identity, "replaced proof directory");
+                fs::remove_dir_all(&self.path).context("cannot clean temporary proof build")?;
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let owned = self.owned;
+        let failed = owned && self.clean().is_err();
+        stkcraft_trace::function_result(
+            "xtask::proofs::bundle::Stage::drop",
+            || serde_json::json!({"input":{"owned":owned},"output":{"cleaned":owned && !failed},"error":failed}),
+        );
+        if failed {
+            let _ = writeln!(std::io::stderr(), "warning: could not safely clean a temporary proof build");
+        }
+    }
+}
+
 /// Stage only the eight validated source files in a fresh build directory. In
 /// particular, a provider's compiled modules, cache and build hooks never enter
 /// the import path, and a directory left over from a reused PID is never used.
-pub(super) fn stage(target: &Path, files: &Sources) -> Result<PathBuf> {
+pub(super) fn stage(target: &Path, files: &Sources) -> Result<Stage> {
     audited!("bundle::stage", serde_json::json!({"files":files.len(),"revision":MATHLIB_REV}), {
         ensure!(files.len() == FILES.len() && FILES.iter().all(|name| files.contains_key(name)), "missing proof source");
         fs::create_dir_all(target)?;
+        let root = target.canonicalize()?;
         for slot in 0..32 {
-            let build = target.join(format!("formal-check-{}-{slot}", std::process::id()));
+            let name = format!("formal-check-{}-{slot}", std::process::id());
+            let build = target.join(&name);
             match fs::create_dir(&build) {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 other => other?,
             }
+            #[cfg(any(unix, windows))]
+            let identity = file_id::get_file_id(&build).inspect_err(|_| {
+                // No file has been staged yet. Only remove an empty directory.
+                let _ = fs::remove_dir(&build);
+            })?;
+            let guard = Stage {
+                path: build.clone(),
+                expected: root.join(name),
+                #[cfg(any(unix, windows))]
+                identity,
+                owned: true,
+            };
             fs::create_dir(build.join("Stkcraft"))?;
             fs::create_dir_all(build.join("formal/Stkcraft"))?;
             for name in FILES {
@@ -66,7 +127,7 @@ pub(super) fn stage(target: &Path, files: &Sources) -> Result<PathBuf> {
                 File::create_new(build.join(name))?.write_all(text.as_bytes())?;
             }
             ensure!(local(&build)? == *files, "staged proof inputs changed");
-            return Ok(build);
+            return Ok(guard);
         }
         anyhow::bail!("no fresh proof build directory")
     })
@@ -168,20 +229,67 @@ mod tests {
     }
 
     #[test]
+    fn failed_input_copy_leaves_no_proof_build() {
+        let target = std::env::temp_dir().join(format!("stkcraft-proof-copy-{}", std::process::id()));
+        fs::create_dir(&target).unwrap();
+        let mut files = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
+        files.insert(SCIENCE, String::new());
+        assert!(stage(&target, &files).is_err());
+        let remaining = fs::read_dir(&target).unwrap().count();
+        fs::remove_dir_all(target).unwrap();
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
     fn build_uses_only_the_captured_files_and_never_reopens_a_stale_import() {
         let root = crate::repo_root();
         let mut files = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
         let target = root.join("target");
-        let one = stage(&target, &files).unwrap();
+        let first = stage(&target, &files).unwrap();
+        let one = first.path.clone();
         fs::write(one.join("Stkcraft/Basic.olean"), "stale").unwrap();
-        let two = stage(&target, &files).unwrap();
+        let mut second = stage(&target, &files).unwrap();
+        let two = second.path.clone();
         assert_ne!(one, two);
         assert_eq!(local(&two).unwrap(), files);
         assert!(!two.join("Stkcraft/Basic.olean").exists());
         files.remove(SCIENCE);
         assert!(stage(&target, &files).is_err());
-        fs::remove_dir_all(one).unwrap();
-        fs::remove_dir_all(two).unwrap();
+        second.clean().unwrap();
+        assert!(!two.exists());
+        assert_eq!(fs::read(one.join("Stkcraft/Basic.olean")).unwrap(), b"stale");
+        drop(first);
+        assert!(!one.exists());
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn same_path_with_a_new_directory_is_not_ours() {
+        let files = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
+        let target = std::env::temp_dir().join(format!("stkcraft-proof-replaced-{}", std::process::id()));
+        fs::create_dir(&target).unwrap();
+        let mut guard = stage(&target, &files).unwrap();
+        let path = guard.path.clone();
+        fs::rename(&path, target.join("previous")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("keep"), "unrelated").unwrap();
+        assert!(guard.clean().is_err());
+        drop(guard);
+        assert_eq!(fs::read(path.join("keep")).unwrap(), b"unrelated");
+        fs::remove_dir_all(target).unwrap();
+    }
+
+    #[test]
+    fn proof_cleanup_refuses_a_replaced_directory() {
+        let files = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
+        let mut guard = stage(&crate::repo_root().join("target"), &files).unwrap();
+        let path = guard.path.clone();
+        fs::remove_dir_all(&path).unwrap();
+        fs::write(&path, "unrelated").unwrap();
+        assert!(guard.clean().is_err());
+        drop(guard);
+        assert_eq!(fs::read(&path).unwrap(), b"unrelated");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

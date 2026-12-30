@@ -6,7 +6,7 @@ use crate::binary64::decode;
 /// Integer encoding of a finite binary64 value in units of 2^-1074.
 /// The shift is at most 2045 bits, even for the largest finite exponent.
 /// This common scale preserves ordering across signs and exponent ranges.
-fn exact_units(value: f64) -> Option<num_bigint::BigInt> {
+pub fn exact_units(value: f64) -> Option<num_bigint::BigInt> {
     let units = decode(value).and_then(|d| Some(num_bigint::BigInt::from(d.coefficient) << d.power.checked_sub(1)?));
     stkcraft_trace::function_result("mathlib::exact::exact_units", || {
         stkcraft_trace::json!({

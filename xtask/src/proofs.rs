@@ -597,7 +597,8 @@ fn verify(
         "verify",
         serde_json::json!({"timelines":timelines.len(),"count":rows.len(),"requests":requests.len(),"mathlib":MATHLIB_REV,"source_count":library.len(),"pck":pck.is_some()}),
         {
-            let build = bundle::stage(&root.join("target"), library)?;
+            let mut staging = bundle::stage(&root.join("target"), library)?;
+            let build = staging.path.clone();
             let formal = build.join("formal");
             // Only the operator provisions the trusted Lake cache, never the source provider.
             let packages = match std::env::var_os("STKCRAFT_LAKE_PACKAGES") {
@@ -741,7 +742,9 @@ fn verify(
                 }
                 if module == "Audit" {
                     ensure!(bundle::local(&build)? == *library, "staged proof inputs changed during audit");
-                    return audit(rows, requests, timelines, &String::from_utf8(out.stdout)?);
+                    let result = audit(rows, requests, timelines, &String::from_utf8(out.stdout)?)?;
+                    staging.clean()?;
+                    return Ok(result);
                 }
             }
             anyhow::bail!("missing Lean audit module")
@@ -986,7 +989,8 @@ mod tests {
     fn external_source_cannot_rewrite_evidence_or_start_lean_on_a_changed_declaration() {
         let root = crate::repo_root();
         let inputs = bundle::pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
-        let provider = bundle::stage(&root.join("target"), &inputs).unwrap();
+        let staged = bundle::stage(&root.join("target"), &inputs).unwrap();
+        let provider = &staged.path;
         let dir = provider.to_str().unwrap().to_owned();
         let original = source(&root, FILE).unwrap();
         assert!(run(&["--provider".into(), dir.clone(), "--write-evidence".into()]).unwrap_err().contains("cannot replace"));
@@ -999,7 +1003,7 @@ mod tests {
         assert!(run(&args).unwrap_err().contains("stale proof inputs"));
         assert!(!export.exists());
         assert_eq!(source(&root, FILE).unwrap(), original);
-        fs::remove_dir_all(provider).unwrap();
+        drop(staged);
     }
 
     #[test]
@@ -1067,6 +1071,8 @@ mod tests {
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.timeline_group' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.timeline_group' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_orbit_residual' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.module_orbit_residual' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_epoch' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.module_epoch' depends on axioms: [propext, Quot.sound]");
         report.push_str("\n'Stkcraft.module_lsk' depends on axioms: [propext, Quot.sound]");

@@ -213,3 +213,5 @@ Read `knowledge.status` → `modules.time.julian` before displaying UTC JD or MJ
 7. Report the source identifiers, units, time scale, frame, interpolation and prediction status alongside the results. Retain full precision for comparisons. Distinguish computed windows from observations. Label unmeasured accuracy and STK agreement as unverified. State missing inputs and limitations in the user's language.
 
 Request explicit approval before switching to a writable session, modifying a scenario, exporting a file or sending data externally.
+
+For local orbit evaluation follow [the owner procedure](../../../docs/en/orbit-comparison.md). Freeze the project and limits with `cargo xtask parity plan` before comparing an independently retained OEM. Check both limits and replay the report. Keep source files and reports outside Git and hosted tools. A declared version and matching digests do not authenticate a reference. Preserve the unverified product status.
