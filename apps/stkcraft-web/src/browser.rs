@@ -164,34 +164,17 @@ async fn load(client: &mut BrowserClient) -> Result<()> {
         let Submission::Complete(mut reply) = client.submit(&list).await? else { return Err(Error::Protocol) };
         let views = reply.result.get_mut("views").and_then(Value::as_array_mut).filter(|v| v.len() <= 16).ok_or(Error::Protocol)?;
         // Object browsing is independent of the presence of a saved timeline.
-        let mut satellites = std::collections::BTreeSet::new();
-        let mut hidden = std::collections::BTreeSet::new();
-        let mut names = std::collections::BTreeMap::new();
-        if scene.result["objectCount"].as_u64().is_some_and(|n| n <= 4096) {
+        let catalog = if scene.result["objectCount"].as_u64().is_some_and(|n| n <= 4096) {
             let objects = command(client, "object.list", json!({}))?;
             let Submission::Complete(objects) = client.submit(&objects).await? else { return Err(Error::Protocol) };
-            for row in objects.result["objects"].as_array().filter(|v| v.len() <= 4096).ok_or(Error::Protocol)? {
-                let id = row["objectId"].as_u64().ok_or(Error::Protocol)?;
-                let name = row["name"].as_str().filter(|s| s.len() <= 1024).ok_or(Error::Protocol)?;
-                if row["kind"] == "satellite" {
-                    satellites.insert(id);
-                }
-                if row["visible"] == false {
-                    hidden.insert(id);
-                }
-                if names.insert(id, name.to_owned()).is_some() {
-                    return Err(Error::Protocol);
-                }
-            }
-        }
+            crate::panel::workspace::Catalog::read(&objects.result).ok_or(Error::Protocol)?
+        } else {
+            Default::default()
+        };
         let s = client.session();
         edit(|v| {
             v.clear();
-            v.names = names;
-            v.space.aim = satellites.iter().chain(v.names.keys()).find(|id| !hidden.contains(id)).copied();
-            v.space.selected = v.space.aim;
-            v.space.satellites = satellites;
-            v.space.hidden = hidden;
+            catalog.install(v);
             v.scene = scene.result;
             v.views = std::mem::take(views);
             v.snapshot = Some(s.snapshot.clone());
@@ -477,7 +460,7 @@ fn controls(node: &Element, cmd: &str, event: &Event) -> Option<()> {
             }
             "object" | "locate" => {
                 let id = node.get_attribute("data-object")?.parse::<u64>().ok()?;
-                if node.closest(".work").ok()??.client_width() <= 820 {
+                if !v.space.groups.contains_key(&id) && node.closest(".work").ok()??.client_width() <= 820 {
                     v.space.windows.tree = false;
                 }
                 return v.choose_object(id).then_some(());

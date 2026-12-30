@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Korean translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	재생
+	Constellation	위성군
+	Constellations	위성군 목록
+	Members	구성원
+	New constellation	새 위성군
+	Choose members in Properties	속성에서 구성원을 선택하세요
 	Pause	일시정지
 	Reset time	시간 초기화
 	3D Globe	3D 지구본

@@ -251,8 +251,8 @@ pub struct TreeRow {
     pub depth: usize,
     /// Satellite propagator shown next to the object name.
     pub propagator: Option<Propagator>,
-    /// Mother body for grouping in the scenario tree.
-    pub body: BodyId,
+    /// Structural groups can span multiple bodies and have no dynamical owner.
+    pub body: Option<BodyId>,
 }
 
 /// Flatten the scenario into grouped rows: satellites (with child sensors), facilities
@@ -272,7 +272,7 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
                 kind: ObjectKind::Satellite,
                 depth: 0,
                 propagator: satellite.orbit_source.tle_model().map(|(propagator, _)| propagator),
-                body,
+                body: Some(body),
             });
             for sensor in children.remove(&object_id).into_iter().flatten() {
                 rows.push(TreeRow {
@@ -281,13 +281,13 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
                     kind: ObjectKind::Sensor,
                     depth: 1,
                     propagator: None,
-                    body,
+                    body: Some(body),
                 });
             }
         }
         for facility in scenario.facilities.iter().filter(|facility| facility.body == body) {
             let object_id = ObjectRef::Facility(facility).id();
-            rows.push(TreeRow { object_id, name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0, propagator: None, body });
+            rows.push(TreeRow { object_id, name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0, propagator: None, body: Some(body) });
             for sensor in children.remove(&object_id).into_iter().flatten() {
                 rows.push(TreeRow {
                     object_id: ObjectRef::Sensor(sensor).id(),
@@ -295,7 +295,7 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
                     kind: ObjectKind::Sensor,
                     depth: 1,
                     propagator: None,
-                    body,
+                    body: Some(body),
                 });
             }
         }
@@ -306,7 +306,7 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
                 kind: ObjectKind::Target,
                 depth: 0,
                 propagator: None,
-                body,
+                body: Some(body),
             });
         }
     }
@@ -318,7 +318,19 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
                 kind: ObjectKind::Sensor,
                 depth: 0,
                 propagator: None,
-                body: BodyId::Earth,
+                body: Some(BodyId::Earth),
+            });
+        }
+    }
+    for object in scenario.objects() {
+        if let ObjectRef::Constellation(group) = object {
+            rows.push(TreeRow {
+                object_id: group.object_id,
+                name: group.name.clone(),
+                kind: ObjectKind::Constellation,
+                depth: 0,
+                propagator: None,
+                body: None,
             });
         }
     }
@@ -356,6 +368,7 @@ fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Facility => language.t("Facilities"),
         ObjectKind::Target => language.t("Targets"),
         ObjectKind::Sensor => language.t("Sensors"),
+        ObjectKind::Constellation => language.t("Constellations"),
     }
 }
 
@@ -376,6 +389,7 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Facility => language.t("Facility"),
         ObjectKind::Target => language.t("Target"),
         ObjectKind::Sensor => language.t("Sensor"),
+        ObjectKind::Constellation => language.t("Constellation"),
     }
 }
 
@@ -537,6 +551,7 @@ fn kind_color(kind: ObjectKind) -> Color32 {
         ObjectKind::Facility => t.tracks[0],
         ObjectKind::Target => t.tracks[1],
         ObjectKind::Sensor => t.tracks[3],
+        ObjectKind::Constellation => t.tracks[2],
     };
     stkcraft_trace::function_result("ui::kind_color", || json!({"input":{"kind":format!("{kind:?}")},"output":{"rgba":color.to_array()}}));
     color
@@ -552,6 +567,7 @@ pub enum PointingMode {
 
 #[derive(Clone, Debug)]
 pub enum PendingEdit {
+    Constellation { name: String, member_ids: Vec<u32> },
     Facility { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
     Target { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
     Sensor { name: String, rect: bool, half: f64, half_w: f64, half_h: f64, pointing: PointingMode, target: String, az: f64, el: f64 },
@@ -994,6 +1010,7 @@ impl ToolsTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreateKind {
+    Constellation,
     Satellite,
     Facility,
     Target,
@@ -1930,6 +1947,7 @@ impl StkApp {
 
     fn apply_edit(&mut self, (expected, edit): (stkcraft_engine::SceneRevision, PendingEdit)) {
         let (id, params) = match edit {
+            PendingEdit::Constellation { name, member_ids } => ("constellation.set", json!({"name":name,"memberIds":member_ids})),
             PendingEdit::Facility { name, lat, lon, height, mask } => {
                 ("facility.set", serde_json::json!({"name": name, "latDeg": lat, "lonDeg": lon, "heightKm": height, "elevationMaskDeg": mask}))
             }
@@ -2187,6 +2205,10 @@ impl StkApp {
                             }
                             if ui.button(self.language.t("New sensor")).clicked() {
                                 self.request_object_action(ObjectAction::Create(CreateKind::Sensor));
+                                ui.close();
+                            }
+                            if ui.button(self.language.t("New constellation")).clicked() {
+                                self.request_object_action(ObjectAction::Create(CreateKind::Constellation));
                                 ui.close();
                             }
                         });

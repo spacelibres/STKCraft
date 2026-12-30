@@ -273,7 +273,7 @@ skills/<object>/
 
 ## 12 个对象 skills
 
-目录覆盖 12 类概念。`available` 表示已有部分操作。场景是容器，可见性是计算，只有四类对象支持实例编辑。`planned` 与 `placeholder` 的属性为设计目标，禁止建议创建。
+目录覆盖 12 类概念。`available` 表示已有部分操作。场景是容器，可见性是计算，五类对象支持实例编辑。`planned` 与 `placeholder` 的属性为设计目标，禁止建议创建。
 
 | 类型与 STK 参考 | 技能 ID | 状态 | 能力边界 | 代表方法 | 公式举例 |
 |---|---|---|---|---|---|
@@ -283,7 +283,7 @@ skills/<object>/
 | [Target](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgTarget.html) | `skill.target` | available | 地固点、属主与仰角限制 | `object.create.target` · `target.set` · `object.state` | `frames.geodetic.wgs84` |
 | [AreaTarget](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgAreaTarget.html) | `skill.area-target` | planned | 尚无多边形对象与区域几何计算 | — | — |
 | [Sensor](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSensor.html) | `skill.sensor` | available | 挂载对象、圆锥或矩形视场、固定或跟踪或对地指向 | `object.create.sensor` · `sensor.set` · `sensor.pointing` | `sensor.pointing.nadir` |
-| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | planned | 尚无持久化的成员集合 | — | — |
+| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | available | 显式成员和单一对端有向访问 | `object.create.constellation` · `constellation.set` · `constellation.access` | `access.interval.accumulate` |
 | [Chain](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgChain.html) | `skill.chain` | planned | 尚无多跳连接求解 | — | — |
 | [Access](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkAccess.html) | `skill.access` | available | 有向对象对、约束、TAI 分钟区间、秒制步长与容差 | `access.settings` · `access.compute` · `report.preview` | `access.range.rate` |
 | [Coverage](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgCoverageDefinition.html) | `skill.coverage` | placeholder | 尚无覆盖网格与指标求解 | — | — |

@@ -120,6 +120,63 @@ pub fn validate_params(namespace: &str, spec: Option<ParamSpec>, params: &Value)
 #[serde(deny_unknown_fields)]
 pub struct NoParams {}
 
+/// Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ConstellationEdit {
+    /// Exact constellation name. Creation requires a new name and editing requires an existing group.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+    /// Unique, positive physical object IDs in this project. Nested groups are unsupported.
+    #[schemars(with = "Vec<u32>", required, length(max = 1024))]
+    member_ids: Option<IgnoredAny>,
+}
+
+#[derive(JsonSchema)]
+#[schemars(rename_all = "camelCase")]
+enum GroupRole {
+    From,
+    To,
+}
+
+#[derive(JsonSchema)]
+#[schemars(rename_all = "camelCase")]
+enum GroupRule {
+    Any,
+    All,
+    AtLeast,
+}
+
+/// Compare member access on a single timeline, with a shared external anchor.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ConstellationAccess {
+    /// Exact name of a stored group containing one to eight explicit members.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+    /// Physical object outside the constellation.
+    #[schemars(with = "u32", required, range(min = 1))]
+    anchor_id: Option<IgnoredAny>,
+    /// Direction of the constellation in each pair.
+    #[schemars(with = "GroupRole", required)]
+    role: Option<IgnoredAny>,
+    /// Simultaneous member rule. Use minimumObjects only with atLeast.
+    #[schemars(with = "GroupRule", required)]
+    restriction: Option<IgnoredAny>,
+    /// Required only for atLeast. Count distinct members active simultaneously.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 8))]
+    minimum_objects: Option<IgnoredAny>,
+    /// One set of ordinary directed access filters shared by all member tracks.
+    #[serde(default)]
+    #[schemars(with = "stkcraft_scenario::timeline::TrackFilters")]
+    filters: Option<IgnoredAny>,
+    /// Include the shared timeline transition evidence in the result.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_transitions: Option<IgnoredAny>,
+}
+
 /// Create or replace one project timeline, with no cached results.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

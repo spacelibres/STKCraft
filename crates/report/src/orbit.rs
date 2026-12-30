@@ -171,6 +171,7 @@ pub fn sample(scenario: &Scenario, request: &ReportRequest, step: Option<f64>, r
             terminal => terminal.id(),
         });
         let expected = match target {
+            ObjectRef::Constellation(_) => return Err(ReportError::InvalidRequest("a constellation has no orbital state")),
             ObjectRef::Satellite(satellite) => satellite.body,
             ObjectRef::Facility(facility) => facility.body,
             ObjectRef::Target(target) => target.body,

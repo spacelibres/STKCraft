@@ -47,7 +47,9 @@ fn every_command_is_described_with_a_closed_object_schema() {
     let engine = Engine::new();
     let undescribed: Vec<&str> = engine.commands().iter().filter(|spec| spec.params.is_none()).map(|spec| spec.id).collect();
     assert!(undescribed.is_empty(), "{undescribed:?}");
-    assert_eq!(engine.commands().len(), 71);
+    assert_eq!(engine.commands().len(), 74);
+    assert_eq!(params::required_keys(&engine.param_schema("object.create.constellation").unwrap()), ["name", "memberIds"]);
+    assert_eq!(params::required_keys(&engine.param_schema("constellation.access").unwrap()), ["name", "anchorId", "role", "restriction"]);
     let schema = engine.param_schema("kernel.pointing").unwrap();
     assert_eq!(params::required_keys(&schema), ["expectedSourceSha256"]);
     assert_eq!(schema["oneOf"], json!([{"required":["encodedTicks"]},{"required":["requestEtTdbSeconds"]}]));
@@ -536,6 +538,33 @@ fn real_source_difference_is_independent_of_filtered_lanes() {
     assert!(logs.iter().any(|v| v["output"]["difference_sha256"] == expected["contextSha256"]));
     assert!(logs.iter().any(|v| v["error"].is_string() && v["input"]["has_source_pin"] == true));
     assert!(!serde_json::to_string(&logs).unwrap().contains("untrusted"));
+}
+
+#[test]
+fn constellation_traces_keep_names_private_on_success_and_rejection() {
+    let mut e = sample();
+    let (a, b) = {
+        let scene = e.require_scenario().unwrap();
+        (scene.object(ISS).unwrap().id(), scene.object(GPS).unwrap().id())
+    };
+    let group = "UnloggedGroup";
+    let (_, log) = traced(|| {
+        let create = json!({"name":group,"memberIds":[a]});
+        let access = json!({"name":group,"anchorId":b,"role":"to","restriction":"any"});
+        e.execute("object.create.constellation", &create).unwrap();
+        assert!(e.execute("object.create.constellation", &create).is_err());
+        e.execute("constellation.set", &create).unwrap();
+        assert!(e.execute("constellation.set", &json!({"name":group,"memberIds":[a,a]})).is_err());
+        e.execute("constellation.access", &access).unwrap();
+        assert!(e.execute("constellation.access", &json!({"name":group,"anchorId":a,"role":"to","restriction":"all"})).is_err());
+    });
+    for name in ["engine::cmd_create_constellation", "engine::cmd_set_constellation", "engine::cmd_constellation_access", "engine::compute_timeline"]
+    {
+        let events = log.iter().filter(|v| v["function"] == name).collect::<Vec<_>>();
+        assert!(events.iter().any(|v| v["error"].is_null()), "{name}");
+        assert!(events.iter().any(|v| v["error"].is_string()), "{name}");
+        assert!(!serde_json::to_string(&events).unwrap().contains(group));
+    }
 }
 
 #[test]

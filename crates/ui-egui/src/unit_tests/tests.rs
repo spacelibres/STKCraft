@@ -1648,6 +1648,39 @@ fn welcome_state_loads_sample_and_requests_new() {
 }
 
 #[test]
+fn constellation_dialog_and_members_use_scene_identity_without_a_body() {
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.create_dialog = Some(CreateDialog { name: "Network".into(), ..CreateDialog::new(CreateKind::Constellation) });
+    app.apply_create_dialog();
+    assert!(app.windows.inspector);
+    assert_eq!(app.selected.as_deref(), Some("Network"));
+    let (revision, id) = {
+        let e = shared.lock().unwrap();
+        let scene = e.require_scenario().unwrap();
+        let rows = object_tree(scene);
+        let row = rows.iter().find(|r| r.name == "Network").unwrap();
+        assert_eq!(row.kind, ObjectKind::Constellation);
+        assert!(row.body.is_none());
+        (e.scene_revision().unwrap(), scene.object("ISS (ZARYA)").unwrap().id())
+    };
+    app.apply_edit((revision.clone(), PendingEdit::Constellation { name: "Network".into(), member_ids: vec![id] }));
+    app.apply_edit((revision, PendingEdit::Constellation { name: "Network".into(), member_ids: vec![] }));
+    let info = shared.lock().unwrap().execute("object.info", &json!({"name":"Network"})).unwrap();
+    assert_eq!(info["memberIds"], json!([id]));
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.draw_tree(ui);
+            app.draw_properties(ui);
+        });
+    });
+    assert!(!output.shapes.is_empty());
+    output.textures_delta.clear();
+    assert_eq!(app.selected.as_deref(), Some("Network"));
+}
+
+#[test]
 fn create_mars_satellite_facility_and_group_tree_by_body() {
     let engine = engine_with_objects();
     let shared = Arc::new(Mutex::new(engine));
@@ -1692,10 +1725,10 @@ fn create_mars_satellite_facility_and_group_tree_by_body() {
     assert_eq!(facility.body, BodyId::Mars);
     let rows = object_tree(scenario);
     let mars_satellite = rows.iter().find(|row| row.name == "MARS-ORBITER").unwrap();
-    assert_eq!(mars_satellite.body, BodyId::Mars);
+    assert_eq!(mars_satellite.body, Some(BodyId::Mars));
     assert_eq!(mars_satellite.depth, 0);
     let mars_facility = rows.iter().find(|row| row.name == "MARS-BASE").unwrap();
-    assert_eq!(mars_facility.body, BodyId::Mars);
+    assert_eq!(mars_facility.body, Some(BodyId::Mars));
 }
 
 #[test]

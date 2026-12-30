@@ -321,6 +321,7 @@ impl StkApp {
             return;
         };
         let (id, params) = match dialog.kind {
+            CreateKind::Constellation => ("object.create.constellation", json!({"name":dialog.name,"memberIds":[]})),
             CreateKind::Satellite if dialog.use_tle => {
                 ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "tle": [dialog.tle1, dialog.tle2]}))
             }
@@ -371,6 +372,10 @@ impl StkApp {
                 self.dirty = true;
                 self.create_dialog = None;
                 self.status = format!("{} {}", self.language.t("Create"), dialog.name);
+                if matches!(dialog.kind, CreateKind::Constellation) {
+                    self.active_tab = RightTab::Properties;
+                    self.windows.inspector = true;
+                }
             }
             Err(err) => self.status = format!("{}: {err}", self.language.t("Create object")),
         }

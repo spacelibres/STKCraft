@@ -186,7 +186,7 @@ fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateRe
     stkcraft_trace::function_result("report::orbit_report", || {
         let input = stkcraft_trace::json!({"from_minutes": request.from_minutes, "to_minutes": request.to_minutes,
             "time_scale": "TAI", "frame": "ICRF", "origin": "geocentric", "object_id": scenario.object(&request.target).map(ObjectRef::id),
-            "expected_body_naif_id":scenario.object(&request.target).and_then(|o|match o{ObjectRef::Satellite(s)=>Some(s.body.naif_id()),ObjectRef::Facility(f)=>Some(f.body.naif_id()),ObjectRef::Target(t)=>Some(t.body.naif_id()),ObjectRef::Sensor(_)=>None}),"units":["km","km/s"]});
+            "expected_body_naif_id":scenario.object(&request.target).and_then(|o|match o{ObjectRef::Satellite(s)=>Some(s.body.naif_id()),ObjectRef::Facility(f)=>Some(f.body.naif_id()),ObjectRef::Target(t)=>Some(t.body.naif_id()),ObjectRef::Sensor(_)|ObjectRef::Constellation(_)=>None}),"units":["km","km/s"]});
         match &result {
             Ok(report) => stkcraft_trace::json!({"input": input, "output": {"rows": report.rows.len()}}),
             Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error), "failed_at_minutes": failed_minutes(error)}),

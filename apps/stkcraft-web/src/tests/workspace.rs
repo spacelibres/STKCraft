@@ -3,6 +3,34 @@ use crate::panel::workspace::Frame;
 use stkcraft_render::universe::{CameraButton, CameraInput, EarthViewport, WheelUnit};
 
 #[test]
+fn constellation_filters_only_physical_rows_and_keeps_the_camera_on_a_member() {
+    use crate::panel::workspace::Catalog;
+    let mut rows = json!({"objects":[
+      {"kind":"constellation","objectId":1,"name":"<Network>","memberIds":[4,2]},
+      {"kind":"satellite","objectId":2,"name":"Satellite"},
+      {"kind":"sensor","objectId":3,"name":"Excluded child"},
+      {"kind":"facility","objectId":4,"name":"Station"}
+    ]});
+    let mut view = View::default();
+    Catalog::read(&rows).unwrap().install(&mut view);
+    assert_eq!(view.space.selected, Some(2));
+    assert!(view.choose_object(1));
+    assert_eq!(view.space.aim, Some(2));
+    assert!(!view.names.contains_key(&1));
+    let html = view.layout();
+    assert!(html.contains("&lt;Network&gt;") && !html.contains("Excluded child"));
+    assert!(html.find(r#"data-object="4""#).unwrap() < html.find(r#"data-object="2""#).unwrap());
+    assert!(view.choose_object(4));
+    assert_eq!(view.space.aim, Some(4));
+    assert!(view.choose_object(1));
+    assert!(view.layout().contains("Excluded child"));
+    for invalid in [json!([4, 4]), json!([1]), json!([999]), json!(null), json!([0]), json!(vec![2; 1025])] {
+        rows["objects"][0]["memberIds"] = invalid;
+        assert!(Catalog::read(&rows).is_none());
+    }
+}
+
+#[test]
 fn resizable_earth_uses_the_whole_stage_at_a_bounded_pixel_cost() {
     use crate::panel::workspace::raster_size;
     assert_eq!(raster_size(868., 674., 1.), Some((868, 674)));

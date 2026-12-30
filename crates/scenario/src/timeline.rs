@@ -44,6 +44,16 @@ fn named_fields<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<
 
 /// Stop at the first excess item without allocating from an untrusted size hint.
 pub(super) fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(d: D) -> Result<Vec<T>, D::Error> {
+    let r = bounded_items::<D, Entry<T>, N>(d).map(|rows| rows.into_iter().map(|row| row.0).collect::<Vec<_>>());
+    function_result(
+        "scenario::timeline::bounded",
+        || json!({"input":{"limit":N},"output":{"entries":r.as_ref().ok().map(Vec::len)},"error":r.is_err()}),
+    );
+    r
+}
+
+/// Scalar IDs share the allocation bound. Object rows still require named fields above.
+pub(super) fn bounded_items<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(d: D) -> Result<Vec<T>, D::Error> {
     struct List<T, const LIMIT: usize>(std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>, const LIMIT: usize> de::Visitor<'de> for List<T, LIMIT> {
         type Value = Vec<T>;
@@ -56,11 +66,11 @@ pub(super) fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: u
             let mut entries = Vec::new();
             let r = (|| {
                 while entries.len() < LIMIT {
-                    let Some(Entry(item)) = seq.next_element()? else { return Ok(()) };
+                    let Some(item) = seq.next_element()? else { return Ok(()) };
                     entries.push(item);
                 }
                 if seq.next_element::<de::IgnoredAny>()?.is_some() {
-                    return Err(de::Error::custom("too many timeline entries"));
+                    return Err(de::Error::custom("too many project entries"));
                 }
                 Ok(())
             })();
@@ -73,7 +83,7 @@ pub(super) fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: u
     }
     let r = d.deserialize_seq(List::<T, N>(std::marker::PhantomData));
     function_result(
-        "scenario::timeline::bounded",
+        "scenario::timeline::bounded_items",
         || json!({"input":{"limit":N},"output":{"entries":r.as_ref().ok().map(Vec::len)},"error":r.is_err()}),
     );
     r
@@ -222,7 +232,7 @@ impl TrackFilters {
 }
 
 impl TimelineView {
-    fn validate(&self, scene: &Scenario) -> Result<(), ScenarioError> {
+    pub fn validate(&self, scene: &Scenario) -> Result<(), ScenarioError> {
         let result = (|| {
             validate_object_name(&self.name)?;
             if !(1..=MAX_TRACKS).contains(&self.tracks.len())
@@ -232,7 +242,8 @@ impl TimelineView {
             {
                 return Err(ScenarioError::InvalidValue("invalid timeline viewport or selection".into()));
             }
-            let ids: std::collections::HashSet<_> = scene.objects().into_iter().map(|o| o.id()).collect();
+            let ids: std::collections::HashSet<_> =
+                scene.objects().into_iter().filter(|o| !matches!(o, super::ObjectRef::Constellation(_))).map(|o| o.id()).collect();
             for (i, t) in self.tracks.iter().enumerate() {
                 if t.from_id == 0
                     || t.to_id == 0

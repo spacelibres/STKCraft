@@ -4,6 +4,7 @@
 mod access;
 mod aer;
 mod ai;
+mod constellation;
 mod elements;
 mod eop;
 mod kernel;
@@ -19,6 +20,7 @@ mod timeline;
 
 pub(crate) use access::*;
 pub(crate) use ai::*;
+pub(crate) use constellation::*;
 pub(crate) use elements::*;
 pub(crate) use eop::*;
 pub(crate) use kernel::*;

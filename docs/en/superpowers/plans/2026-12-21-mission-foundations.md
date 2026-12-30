@@ -2300,3 +2300,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 2. Distinguish coordinates, projected differences of inertial velocities and sampled coordinate rates. Difference actual TAI nanosecond offsets. Return no sampled rates for one epoch. Check nonuniform quadratic differentiation and endpoint secants.
 3. Register sources, Lean evidence, failure cases and tests for both formulas. Check rotating planes, retrograde and degenerate orbits and independent vectors. Recheck MCP, Skills, paired builds and authorization. STK numerical parity remains unverified.
 4. Reopen the pinned ISS OEM project with daily IERS data. Use the cubic Hermite satellite as primary against YARL, GODL and GRZL. At 64 epochs per site from 0 to 1,890 TAI seconds at 30 s spacing, compare direct angular momentum axes and inertial velocity differences. Maximum absolute component differences rounded up were 3.64e−12 km and 3.56e−15 km/s. The in-track time difference differed by at most 3.42e−13 s and sampled frame rates by 9.15e−14 km/s. These are internal comparisons.
+
+### P2er · F4 / F5 / H4 · Constellation membership and access
+
+1. Persist ordered physical member IDs, reject invalid references and test rename, cascade removal, undo and reopen.
+2. Compare a directed group query with the same explicit timeline tracks, including simultaneous windows, filters and transitions. Reject invalid bounds and empty queries.
+3. Check the desktop inspector, browser member filter, generated Skills, local MCP and hosted denial. Keep multi-hop chains and independent STK verification open.

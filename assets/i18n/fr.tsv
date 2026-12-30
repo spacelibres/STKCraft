@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>French translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Lire
+	Constellation	Constellation
+	Constellations	Constellations
+	Members	Membres
+	New constellation	Nouvelle constellation
+	Choose members in Properties	Sélectionnez les membres dans Propriétés
 	Pause	Pause
 	Reset time	Réinitialiser le temps
 	3D Globe	Globe 3D

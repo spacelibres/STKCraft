@@ -23,6 +23,7 @@ impl StkApp {
                         (CreateKind::Facility, "Add facility"),
                         (CreateKind::Target, "Add target"),
                         (CreateKind::Sensor, "Add sensor"),
+                        (CreateKind::Constellation, "New constellation"),
                     ] {
                         if icons::button(
                             ui,
@@ -31,6 +32,7 @@ impl StkApp {
                                 CreateKind::Facility => Icon::Facility,
                                 CreateKind::Target => Icon::Target,
                                 CreateKind::Sensor => Icon::Sensor,
+                                CreateKind::Constellation => Icon::Stack,
                             },
                             18.,
                             self.language.t(label),
@@ -52,6 +54,16 @@ impl StkApp {
             });
         }
         ui.separator();
+        if let Some(expected) = instance.as_ref() {
+            let mut groups = rows.iter().filter(|r| r.body.is_none()).peekable();
+            if groups.peek().is_some() {
+                ui.strong(self.language.t("Constellations"));
+                for row in groups {
+                    ui.push_id(row.object_id, |ui| self.draw_mission_tree_row(ui, row, expected));
+                }
+                ui.separator();
+            }
+        }
         if self.windows.timeline
             && let Some(expected) = instance.as_ref()
         {
@@ -59,9 +71,10 @@ impl StkApp {
             // Keep catalog navigation available below without duplicating rows.
             let mut body = None;
             for row in &rows {
-                if body != Some(row.body) {
-                    ui.strong(scenario_body_label(row.body));
-                    body = Some(row.body);
+                let Some(owner) = row.body else { continue };
+                if body != Some(owner) {
+                    ui.strong(scenario_body_label(owner));
+                    body = Some(owner);
                 }
                 ui.push_id(row.object_id, |ui| self.draw_mission_tree_row(ui, row, expected));
             }
@@ -108,12 +121,13 @@ impl StkApp {
                 }
             }
         };
-        let expanded = matches!(id, "milky-way" | "solar-system" | "sun" | "earth") || rows.iter().any(|row| body_slug(row.body) == id);
+        let expanded =
+            matches!(id, "milky-way" | "solar-system" | "sun" | "earth") || rows.iter().any(|row| row.body.is_some_and(|b| body_slug(b) == id));
         let header = egui::CollapsingHeader::new(label).id_salt(("universe-node", id)).default_open(expanded).show(ui, |ui| {
             for child in universe::nodes().iter().filter(|child| child.parent == Some(id)) {
                 self.draw_universe_node(ui, child.id, rows, depth + 1, instance);
             }
-            for row in rows.iter().filter(|row| body_slug(row.body) == id) {
+            for row in rows.iter().filter(|row| row.body.is_some_and(|b| body_slug(b) == id)) {
                 if let Some(expected) = instance {
                     ui.push_id(row.object_id, |ui| self.draw_mission_tree_row(ui, row, expected));
                 }
@@ -136,7 +150,7 @@ impl StkApp {
         ui.horizontal(|ui| {
             ui.add_space(16.0 * row.depth as f32);
             let eye = if hidden { icons::Icon::Hidden } else { icons::Icon::Visible };
-            if icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+            if row.body.is_some() && icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
                 toggle = true;
             }
             let color = kind_color(row.kind);
@@ -173,6 +187,10 @@ impl StkApp {
                     context_action = Some(ObjectAction::Create(CreateKind::Sensor));
                     ui.close();
                 }
+                if ui.button(self.language.t("New constellation")).clicked() {
+                    context_action = Some(ObjectAction::Create(CreateKind::Constellation));
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button(self.language.t("Rename")).clicked() {
                     context_action = Some(ObjectAction::Rename(name.clone()));
@@ -182,7 +200,7 @@ impl StkApp {
                     context_action = Some(ObjectAction::Delete(name.clone()));
                     ui.close();
                 }
-                if ui.button(self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+                if row.body.is_some() && ui.button(self.language.t(if hidden { "show" } else { "hide" })).clicked() {
                     context_action = Some(ObjectAction::ToggleHidden(name.clone()));
                     ui.close();
                 }
@@ -276,6 +294,10 @@ impl StkApp {
                     self.pending_object = Some(ObjectAction::Create(CreateKind::Sensor));
                     ui.close();
                 }
+                if ui.button(self.language.t("New constellation")).clicked() {
+                    self.pending_object = Some(ObjectAction::Create(CreateKind::Constellation));
+                    ui.close();
+                }
             });
             return;
         };
@@ -331,7 +353,7 @@ impl StkApp {
                         }
                     }
                 }
-                ObjectRef::Satellite(_) => {}
+                ObjectRef::Satellite(_) | ObjectRef::Constellation(_) => {}
             }
         }
         let ground_body = match object {
@@ -365,6 +387,38 @@ impl StkApp {
             ui.add_space(4.);
         }
         match object {
+            ObjectRef::Constellation(group) => {
+                let members = group.member_ids.iter().copied().collect::<std::collections::HashSet<_>>();
+                let choices = scenario.objects().into_iter().filter(|o| !matches!(o, ObjectRef::Constellation(_))).collect::<Vec<_>>();
+                ui.label(format!("{}  {} / {}", lang.t("Members"), members.len(), choices.len()));
+                egui::ScrollArea::vertical().id_salt(("members", group.object_id)).max_height(320.).show_rows(ui, 24., choices.len(), |ui, range| {
+                    for item in choices.get(range).unwrap_or_default() {
+                        let id = item.id();
+                        let mut checked = members.contains(&id);
+                        ui.push_id(id, |ui| {
+                            ui.horizontal(|ui| {
+                                icons::show(ui, icons::kind_icon(item.kind()), 16., kind_color(item.kind()));
+                                let response = ui.add(egui::Checkbox::without_text(&mut checked));
+                                let label = ui.add(egui::Label::new(item.name()).truncate().sense(egui::Sense::click())).on_hover_text(item.name());
+                                if label.clicked() {
+                                    checked = !checked;
+                                }
+                                if response.changed() || label.clicked() {
+                                    let mut ids = group.member_ids.clone();
+                                    if checked {
+                                        ids.push(id)
+                                    } else {
+                                        ids.retain(|x| *x != id)
+                                    }
+                                    self.pending_edit = engine
+                                        .scene_revision()
+                                        .map(|r| (r, PendingEdit::Constellation { name: group.name.clone(), member_ids: ids }));
+                                }
+                            })
+                        });
+                    }
+                });
+            }
             ObjectRef::Satellite(satellite) => {
                 if icons::button(ui, Icon::Edit, 18., lang.t("Edit satellite")).clicked() {
                     self.satellite_edit = Some(SatelliteEditDraft::from_satellite(satellite));
@@ -598,6 +652,7 @@ impl StkApp {
                 ObjectKind::Facility => scenario.facilities.iter().map(|object| (object.name.clone(), object.color)).collect(),
                 ObjectKind::Target => scenario.targets.iter().map(|object| (object.name.clone(), object.color)).collect(),
                 ObjectKind::Sensor => scenario.sensors.iter().map(|object| (object.name.clone(), object.color)).collect(),
+                ObjectKind::Constellation => continue,
             };
             if names.is_empty() {
                 continue;

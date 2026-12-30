@@ -1,22 +1,22 @@
 {
   "objectType": "Constellation",
   "displayName": "Constellation",
-  "status": "planned",
+  "status": "available",
   "parentTypes": [
     "Scenario"
   ],
   "properties": [
     {
-      "key": "members",
-      "valueType": "array",
+      "key": "name",
+      "valueType": "string",
       "required": true,
-      "description": "Satellite member paths"
+      "description": "Unique constellation name"
     },
     {
-      "key": "includeInCoverage",
-      "valueType": "bool",
-      "required": false,
-      "description": "Include the constellation in coverage"
+      "key": "memberIds",
+      "valueType": "array",
+      "required": true,
+      "description": "Ordered distinct project object IDs. Include child sensors explicitly."
     }
   ],
   "constraints": []

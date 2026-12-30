@@ -311,7 +311,7 @@ are schema-validated but never executed.
 
 ## The 12 object skills
 
-The catalog covers 12 concepts. `available` means some operations are implemented. Scenario is a container and Access is a calculation. Only four types have editable instances. Never propose creating `planned` or `placeholder` objects. Their fields are design targets.
+The catalog covers 12 concepts. `available` means some operations are implemented. Scenario is a container and Access is a calculation. Five types have editable instances. Never propose creating `planned` or `placeholder` objects. Their fields are design targets.
 
 | Type and STK reference | Skill ID | Status | Scope | Representative methods | Related formula |
 |---|---|---|---|---|---|
@@ -321,7 +321,7 @@ The catalog covers 12 concepts. `available` means some operations are implemente
 | [Target](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgTarget.html) | `skill.target` | available | Fixed site, owner and mask | `object.create.target` · `target.set` · `object.state` | `frames.geodetic.wgs84` |
 | [AreaTarget](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgAreaTarget.html) | `skill.area-target` | planned | Polygon object and region geometry pending | — | — |
 | [Sensor](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSensor.html) | `skill.sensor` | available | Parent, cone or rectangular field, fixed, tracking or nadir pointing | `object.create.sensor` · `sensor.set` · `sensor.pointing` | `sensor.pointing.nadir` |
-| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | planned | Persistent membership pending | — | — |
+| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | available | Explicit members and directed access to one anchor | `object.create.constellation` · `constellation.set` · `constellation.access` | `access.interval.accumulate` |
 | [Chain](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgChain.html) | `skill.chain` | planned | Multi-hop connectivity pending | — | — |
 | [Access](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkAccess.html) | `skill.access` | available | Ordered endpoints, constraints, TAI minutes, step and tolerance in seconds | `access.settings` · `access.compute` · `report.preview` | `access.range.rate` |
 | [Coverage](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgCoverageDefinition.html) | `skill.coverage` | placeholder | Coverage grid and metric computation pending | — | — |

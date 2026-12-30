@@ -7,6 +7,9 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Connect and verify inputs
 
+- For a constellation, read `object.list` first and match the ordered `memberIds` to project objects. A group has no position. Never infer sensor membership from the parent. Confirm edits before calling local `object.create.constellation` or `constellation.set` (full membership replacement).
+- Use local `constellation.access` for 1–8 physical members and one distinct anchor. State whether the group is the source (`from`) or destination (`to`). Specify `any`, `all` or `atLeast` with its count. Inspect `intervalReport.coincidence`, filters, member IDs and directions. The result is transient. Check transport capabilities and do not send these three calls to account projects.
+
 - Check `modules.geometry.relative` and `modules.formal.relative` before calling local read-only `object.relative`. Set from to the observer and to to the target. Use icrf, gcrf or j2000, and minutes or 1 to 64 increasing timesMinutes. Check both source identities, common epoch and axes. Range rate in km/s is positive for recession. Do not replace null polar angles or rates with zeros. A geometric vector does not establish access, apparent direction or accuracy. This tool is unavailable in selected account projects.
 - For satellite-primary orbital data, check `modules.geometry.relative.orbitalFrames` and `modules.formal.orbitalFrames` first. Set `orbitalFrames: true`. Read the returned RIC and NTC axis order. Distinguish `inertialVelocityDiffKmS` from `sampledRates.ricKmS` and `ntcKmS` in rotating axes. Report both actual TAI steps and the endpoint or centered method. One epoch has no sampled rates. The sampled range derivative and the derivative of projected range rate have different inputs. Never fill a rejected or single-point stencil with a projected velocity.
 

@@ -105,11 +105,10 @@ fn generate_rejects_bad_inputs() {
     ));
 
     let mut planned_command = commands.clone();
-    planned_command
-        .push(CommandInfo::new("constellation.create", "Create constellation", "constellation").mutating().with_applies_to(["Constellation"]));
+    planned_command.push(CommandInfo::new("chain.create", "Create chain", "chain").mutating().with_applies_to(["Chain"]));
     assert!(matches!(
         KnowledgePack::generate(&planned_command, &formulas, &docs, 1),
-        Err(KnowledgeError::MutatingCommandOnIncomplete { command, .. }) if command == "constellation.create"
+        Err(KnowledgeError::MutatingCommandOnIncomplete { command, .. }) if command == "chain.create"
     ));
 
     assert!(matches!(KnowledgePack::generate(&commands, &formulas, &docs, 0), Err(KnowledgeError::InvalidVersion)));
@@ -137,8 +136,10 @@ fn skills_project_commands_per_object_status() {
     assert_eq!(satellite.status, ObjectStatus::Available);
 
     let constellation = pack.skill("Constellation").expect("constellation skill");
-    assert!(constellation.commands.is_empty(), "planned objects must not expose commands");
-    assert_eq!(constellation.status, ObjectStatus::Planned);
+    assert_eq!(constellation.status, ObjectStatus::Available);
+    let chain = pack.skill("Chain").expect("chain skill");
+    assert!(chain.commands.is_empty(), "planned objects must not expose commands");
+    assert_eq!(chain.status, ObjectStatus::Planned);
 
     let coverage = pack.skill("Coverage").expect("coverage skill");
     assert!(coverage.commands.is_empty());

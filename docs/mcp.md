@@ -6,6 +6,24 @@
 
 选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
 
+## constellation.access
+
+参照 STK 13.1 的[星座定义](https://help.agi.com/stk/13.1.0/Content/chains/constellation-01.htm)和[约束](https://help.agi.com/stk/13.1.0/Content/chains/constellation-02.htm)。本版支持显式成员和单个对端的有向访问，尚无嵌套、按属主分组或多跳链路。与 STK 实机的一致性待验证。
+
+在本地工程先读取 `object.list`。成员取卫星、设施、目标或传感器的真实 `objectId`，挂载传感器须单独加入。以下合成示例假定站点 ID 为 2 和 3，卫星 ID 为 1。调用前核实工具是否开放，写操作先取得确认。托管端只读工具清单保持不变。
+
+```json
+{"method":"object.create.constellation","params":{"name":"Sites","memberIds":[2,3]}}
+```
+
+```json
+{"method":"constellation.access","params":{"name":"Sites","anchorId":1,"role":"from","restriction":"atLeast","minimumObjects":2,"filters":{"los":true,"minElevationDeg":5.0}}}
+```
+
+`constellation.set` 按名称一次替换有序的 `memberIds`。每个工程最多 256 个星座，每个星座可保存 0–1024 个不同的实体成员，同时受工程对象总数限制。重命名保留关系，删除实体时移除相应引用，删除星座保留成员。星座自身没有状态向量或属主天体。含可选 `constellations` 字段的 schema 14 工程会被旧版拒绝。
+
+一次查询将 1–8 名成员展开为临时轨道，统一应用 `filters`。`role: "from"` 表示成员指向对端，`"to"` 表示对端指向成员。`any` 要求至少一个成员可见，`all` 要求全部成员同时可见。仅 `atLeast` 需要且允许提供 `minimumObjects`，取值为 1 至成员数。核对返回的 ID 和 `intervalReport.coincidence`。查询不保存视图。另用 `timeline.set` 保存的轨道是当时的快照，不会随成员编辑自动更新。
+
 ## object.relative
 
 本地受信任的工程使用 `stkcraft-cli mcp --read-only --project <file>`。内置示例可以这样查询。
@@ -204,7 +222,7 @@ P2en 将 `modules.geometry.textPck` 的 `provider`、`profile`、`evidence` 和 
 
 调用 `knowledge.skill`，参数为 `{"id":"Facility","includeSchemas":true}`。先检查状态，只有可用类型才列出操作。每项命令的 `inputSchema` 直接来自引擎，必填条件按具体命令读取，条件依赖还要看约束。对象属性汇总了多个操作的输入。仅调用与当前 `tools/list` 交集中的获准方法，目录本身不授予执行权限。
 
-可编辑实例仅含卫星、设施、目标和传感器。场景是容器，可见性是计算。区域目标、星座和链路为规划项。覆盖、行星和恒星为占位项。天体目录和星空显示不提供对应实例的编辑能力。传感器状态继承挂载对象，星下点查询支持场址与地球卫星。场址高度为相对于属主参考椭球的 km。可见性时间偏移为 TAI 分钟，步长与细化容差为秒。实际实例属性由引擎 `object.info` 提供，需核对当前入口是否开放。
+可编辑实例包含卫星、设施、目标、传感器和星座。场景是容器，可见性是计算。区域目标和链路为规划项。覆盖、行星和恒星为占位项。天体目录和星空显示不提供对应实例的编辑能力。传感器状态继承挂载对象，星下点查询支持场址与地球卫星。场址高度为相对于属主参考椭球的 km。可见性时间偏移为 TAI 分钟，步长与细化容差为秒。实际实例属性由引擎 `object.info` 提供，需核对当前入口是否开放。
 
 ### 核对地固系姿态
 

@@ -6,6 +6,24 @@
 
 Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
 
+## constellation.access
+
+See STK 13.1 [constellation membership](https://help.agi.com/stk/13.1.0/Content/chains/constellation-01.htm) and [constraints](https://help.agi.com/stk/13.1.0/Content/chains/constellation-02.htm). This implementation covers explicit membership and a single directed connection to an anchor. No nested groups, owner grouping, multi-hop routing or STK oracle comparison.
+
+Read `object.list` in the current local project. Use the actual `objectId` of each satellite, facility, target or sensor. Adding a parent does not add its sensors. The following synthetic requests assume sites 2 and 3 and a satellite 1. Check tool availability and obtain confirmation before editing. The hosted read-only tool list is unchanged.
+
+```json
+{"method":"object.create.constellation","params":{"name":"Sites","memberIds":[2,3]}}
+```
+
+```json
+{"method":"constellation.access","params":{"name":"Sites","anchorId":1,"role":"from","restriction":"atLeast","minimumObjects":2,"filters":{"los":true,"minElevationDeg":5.0}}}
+```
+
+`constellation.set` replaces the complete ordered `memberIds` array by name. A project may have up to 256 groups with 0–1024 distinct physical members each, subject to the overall object limit. Renames preserve membership and deletions prune removed IDs. Removing a group keeps its members. A group has no state vector or parent body. Older readers reject schema 14 projects containing the optional `constellations` extension.
+
+A query expands 1–8 members into transient tracks with common `filters`. With `role: "from"` each member sends to the anchor. With `"to"` the anchor sends to each member. The restrictions `any` and `all` require one and all members respectively. Only `atLeast` accepts and requires `minimumObjects` between one and the member count. Inspect `intervalReport.coincidence` and the returned IDs. The query does not save a view. A separate `timeline.set` saves a snapshot of the tracks and will not follow later membership edits.
+
 ## object.relative
 
 Use a trusted local project with `stkcraft-cli mcp --read-only --project <file>`. In the built-in sample, request
@@ -204,7 +222,7 @@ For a project pinned to a daily table, append `"--eop-file", "finals2000A.all"` 
 
 Call `knowledge.skill` with `{"id":"Facility","includeSchemas":true}`. Check status first. Only available types expose operations. Each command includes its own `inputSchema` from the engine. Use required parameters for that method and inspect constraints for conditional fields. A card describes a collection of operations. Intersect the methods with `tools/list` and observe the session's permissions. A catalog entry is never permission to execute a command.
 
-Only Satellite, Facility, Target and Sensor are editable instances. Scenario is the container and Access is a computation. AreaTarget, Constellation and Chain are planned. Coverage, Planet and Star are placeholders. Existing central bodies and rendered stars are not editable instances. Sensor state follows the mount. The subpoint query accepts sites and Earth satellites. A site's height is measured from the owner ellipsoid in km. Access offsets use TAI minutes and the search step and tolerance use seconds. Read `object.info` through the engine for actual values, subject to transport availability.
+Satellite, Facility, Target, Sensor and Constellation are editable instances. Scenario is the container and Access is a computation. AreaTarget and Chain are planned. Coverage, Planet and Star are placeholders. Existing central bodies and rendered stars are not editable instances. Sensor state follows the mount. The subpoint query accepts sites and Earth satellites. A site's height is measured from the owner ellipsoid in km. Access offsets use TAI minutes and the search step and tolerance use seconds. Read `object.info` through the engine for actual values, subject to transport availability.
 
 ### Inspecting Earth-fixed attitude
 

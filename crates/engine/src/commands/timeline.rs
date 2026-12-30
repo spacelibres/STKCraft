@@ -43,6 +43,13 @@ pub(crate) fn cmd_timeline_remove(engine: &mut Engine, params: &Value) -> Result
 }
 
 pub(crate) fn cmd_timeline_compute(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    compute_timeline(engine, params, None)
+}
+
+/// Both commands use this traced boundary. A transient projection must never shadow
+/// a saved timeline of the same name or mutate the project to run a read-only query.
+pub(super) fn compute_timeline(engine: &mut Engine, params: &Value, projected: Option<TimelineView>) -> Result<Value, EngineError> {
+    let transient = projected.is_some();
     let name = params.get("name").and_then(Value::as_str);
     let anchor = params.get("anchorId").and_then(Value::as_u64);
     let minimum = params.get("minimumObjects").and_then(Value::as_u64);
@@ -71,8 +78,15 @@ pub(crate) fn cmd_timeline_compute(engine: &mut Engine, params: &Value) -> Resul
             return Err(invalid_params("source differences require includeTransitions true for boundary evidence"));
         }
         let scene = engine.require_scenario()?;
-        let view =
-            scene.timeline_views().iter().find(|v| Some(v.name.as_str()) == name).ok_or_else(|| invalid_params("unknown timeline view"))?.clone();
+        let view = match projected {
+            Some(view) => {
+                view.validate(scene)?;
+                view
+            }
+            None => {
+                scene.timeline_views().iter().find(|v| Some(v.name.as_str()) == name).ok_or_else(|| invalid_params("unknown timeline view"))?.clone()
+            }
+        };
         if (pair.is_some() || shift.is_some())
             && ["leftSource", "rightSource", "offsetSource"]
                 .iter()
@@ -176,7 +190,7 @@ pub(crate) fn cmd_timeline_compute(engine: &mut Engine, params: &Value) -> Resul
         }
         Ok(response)
     })();
-    function_result("engine::cmd_timeline_compute", || {
+    function_result(if transient { "engine::compute_timeline" } else { "engine::cmd_timeline_compute" }, || {
         json!({"input":{"name_bytes":name.map(str::len),"anchor_id":anchor,"minimum_objects":minimum,"include_transitions":transitions,"include_interval_extrema":extrema,"include_gap_extrema":gaps,"offset_source":params.get("offsetSource").and_then(Value::as_u64),"offset_ns":params.get("timeOffsetNs").and_then(Value::as_str).filter(|v|v.len()<=40).and_then(|v|v.parse::<i128>().ok()).map(|n|n.to_string()),"left_source":params.get("leftSource").and_then(Value::as_u64),"right_source":params.get("rightSource").and_then(Value::as_u64),"has_source_pin":params.get("expectedSourceSetSha256").is_some(),"revision":engine.scenario_revision,"time_scale":"TAI","frame":"ECEF"},
         "filter":{"keep_at_least":params.get("keepGapsAtLeastNs").is_some(),"keep_at_most":params.get("keepGapsAtMostNs").is_some(),"first":params.get("firstIntervals").and_then(Value::as_u64),"last":params.get("lastIntervals").and_then(Value::as_u64),"minimum_ns_present":params.get("minimumDurationNs").is_some(),"maximum_ns_present":params.get("maximumDurationNs").is_some()},
         "output":{"tracks":r.as_ref().ok().and_then(|v|v.get("count")),"windows":windows,"gap_extrema_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/gapExtrema/contextSha256")),"extrema_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/intervalExtrema/contextSha256")),"offset_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/fixedTimeOffset/contextSha256")),"difference_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/difference/contextSha256")),"gap_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/gapGrouping/contextSha256")),"ordinal_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/ordinalSelection/contextSha256")),"selection_sha256":r.as_ref().ok().and_then(|v|v.pointer("/intervalReport/durationSelection/contextSha256")),
