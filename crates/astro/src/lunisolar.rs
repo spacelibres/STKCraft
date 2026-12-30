@@ -10,9 +10,20 @@ use stkcraft_math::{Vec3, WGS84_A_KM};
 use stkcraft_modules::{geometry::checked_separation, propagation::lunisolar as model};
 use stkcraft_time::Epoch;
 
-/// Fraction of a uniform solar disc visible behind a spherical Earth.
-/// Angular discs in a common plane, no atmosphere or lunar eclipse.
-fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
+/// The phase follows the angular contacts even if the displayed fraction
+/// rounds to zero or one immediately beside a contact.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Illumination {
+    pub phase: model::Lighting,
+    pub visible_fraction: f64,
+}
+
+/// Simultaneous geocentric positions in km on common axes. Spherical Earth
+/// at the WGS84 equatorial radius, uniform angular solar disk, no atmosphere
+/// or other occulting bodies. See Montenbruck & Gill, ch. 3, SRP model.
+pub fn earth_lighting(p: Vec3, sun: Vec3) -> Result<Illumination, AstroError> {
+    use model::Lighting::{Penumbra, Sunlight, Umbra};
+    let full = Illumination { phase: Sunlight, visible_fraction: 1. };
     let result = (|| {
         let r = p.norm();
         let toward = sun - p;
@@ -21,20 +32,20 @@ fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
             return Err(AstroError::Propagation("invalid solar occultation geometry"));
         }
         if r >= d {
-            return Ok(1.);
+            return Ok(full);
         }
         let a = (model::SUN_RADIUS_KM / d).asin();
         let b = (WGS84_A_KM / r).asin();
         let c =
             checked_separation([-p.x, -p.y, -p.z], [toward.x, toward.y, toward.z]).ok_or(AstroError::Propagation("invalid angular separation"))?;
         if c >= a + b {
-            return Ok(1.);
+            return Ok(full);
         }
         if b >= a + c {
-            return Ok(0.);
+            return Ok(Illumination { phase: Umbra, visible_fraction: 0. });
         }
         if a >= b + c {
-            return Ok(1. - (b / a).powi(2));
+            return Ok(Illumination { phase: Penumbra, visible_fraction: 1. - (b / a).powi(2) });
         }
         // Four times the triangle area. atan2 avoids taking acos of
         // a rounded value outside [-1,1] at internal or external contact.
@@ -42,8 +53,23 @@ fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
         let alpha = h.atan2((c - b) * (c + b) + a * a);
         let beta = h.atan2((c - a) * (c + a) + b * b);
         let area = a * a * alpha + b * b * beta - h / 2.;
-        Ok((1. - area / (std::f64::consts::PI * a * a)).clamp(0., 1.))
+        let visible_fraction = (1. - area / (std::f64::consts::PI * a * a)).clamp(0., 1.);
+        if !visible_fraction.is_finite() {
+            return Err(AstroError::Propagation("invalid solar disc overlap"));
+        }
+        Ok(Illumination { phase: Penumbra, visible_fraction })
     })();
+    stkcraft_trace::function_result("astro::lunisolar::earth_lighting", || {
+        stkcraft_trace::json!({"input":{"frame":"common geocentric","epoch":"simultaneous","observer_km":[p.x,p.y,p.z],
+            "sun_km":[sun.x,sun.y,sun.z],"model":model::LIGHTING_ID,"geometry_source":stkcraft_modules::releases::GEOMETRY_REVISION},
+            "output":result.as_ref().ok().map(|v|stkcraft_trace::json!({"phase":v.phase,"visible_fraction":v.visible_fraction})),
+            "error":result.is_err()})
+    });
+    result
+}
+
+fn sunlight(p: Vec3, sun: Vec3) -> Result<f64, AstroError> {
+    let result = earth_lighting(p, sun).map(|v| v.visible_fraction);
     stkcraft_trace::function_result("astro::lunisolar::sunlight", || {
         stkcraft_trace::json!({
             "input":{"teme_km":[p.x,p.y,p.z],"sun_teme_km":[sun.x,sun.y,sun.z],"model":model::ID,"geometry_source":stkcraft_modules::releases::GEOMETRY_REVISION},
@@ -131,6 +157,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn earth_lighting_matches_independent_tangent_rays_and_annular_case() {
+        use model::Lighting::*;
+        let sun = Vec3::new(model::AU_KM, 0., 0.);
+        assert_eq!(earth_lighting(Vec3::new(7000., 0., 0.), sun).unwrap().phase, Sunlight);
+        assert_eq!(earth_lighting(Vec3::new(-7000., 0., 0.), sun).unwrap().phase, Umbra);
+        let far = earth_lighting(Vec3::new(-2_000_000., 0., 0.), sun).unwrap();
+        assert_eq!(far.phase, Penumbra);
+        assert!(far.visible_fraction > 0. && far.visible_fraction < 1.);
+        // In the Earth-Sun plane, the common tangent's signed normal
+        // has x component (R_earth +/- R_sun) / separation.
+        let x = -7000.;
+        for (sign, below, above) in [(-1., Umbra, Penumbra), (1., Penumbra, Sunlight)] {
+            let nx = (WGS84_A_KM + sign * model::SUN_RADIUS_KM) / model::AU_KM;
+            let y = (WGS84_A_KM - nx * x) / (1. - nx * nx).sqrt();
+            for (dy, expected) in [(-1e-5, below), (1e-5, above)] {
+                let p = Vec3::new(x, y + dy, 0.);
+                let v = earth_lighting(p, sun).unwrap();
+                assert_eq!(v.phase, expected);
+                assert_eq!(sunlight(p, sun).unwrap(), v.visible_fraction);
+            }
+        }
+        assert!(earth_lighting(Vec3::new(f64::NAN, 0., 0.), sun).is_err());
+    }
+
+    #[test]
     fn angular_contacts_and_equal_disc_lens() {
         // Set the apparent solar radius from the reference distance,
         // then choose an observer range for the requested Earth radius.
@@ -183,6 +234,7 @@ mod tests {
             assert!(run(i128::MAX).is_err());
         });
         for name in [
+            "astro::lunisolar::earth_lighting",
             "astro::lunisolar::sunlight",
             "astro::lunisolar::differential",
             "astro::lunisolar::acceleration",

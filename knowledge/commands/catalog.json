@@ -2973,7 +2973,7 @@
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.",
+      "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
           "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
@@ -2981,7 +2981,7 @@
           "type": "array"
         },
         "expectedContextSha256": {
-          "description": "Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.",
+          "description": "Require the lighting, LLA or recomputed access context SHA-256. AER uses the access context. For access, supplied windows must also match every recomputed endpoint.",
           "type": "string"
         },
         "format": {
@@ -2998,7 +2998,7 @@
           "type": "number"
         },
         "kind": {
-          "description": "Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.",
+          "description": "Choose orbit, lighting (Earth satellite sunlight, penumbra, umbra), lla (WGS84 rates and velocity heading), access, aer or object.",
           "type": "string"
         },
         "sampleSeconds": {
@@ -3019,9 +3019,17 @@
           "type": "string"
         },
         "stepSeconds": {
-          "description": "Access search step, seconds. Independent of AER report cadence.",
+          "description": "Access or lighting search step in seconds. Lighting discovery caps the step at 60 s.",
           "format": "double",
           "type": "number"
+        },
+        "sunSource": {
+          "description": "Lighting only. Defaults to pinned de440s with naif0012.tls. Explicit analyticPreview is low precision.",
+          "enum": [
+            "de440s",
+            "analyticPreview"
+          ],
+          "type": "string"
         },
         "target": {
           "description": "Object the report is about.",
@@ -3037,7 +3045,7 @@
           "type": "number"
         },
         "toleranceSeconds": {
-          "description": "Access event time tolerance, seconds.",
+          "description": "Access or lighting event bracket tolerance in seconds.",
           "format": "double",
           "type": "number"
         },
@@ -3071,7 +3079,7 @@
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.",
+      "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
           "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
@@ -3079,7 +3087,7 @@
           "type": "array"
         },
         "expectedContextSha256": {
-          "description": "Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.",
+          "description": "Require the lighting, LLA or recomputed access context SHA-256. AER uses the access context. For access, supplied windows must also match every recomputed endpoint.",
           "type": "string"
         },
         "format": {
@@ -3096,7 +3104,7 @@
           "type": "number"
         },
         "kind": {
-          "description": "Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.",
+          "description": "Choose orbit, lighting (Earth satellite sunlight, penumbra, umbra), lla (WGS84 rates and velocity heading), access, aer or object.",
           "type": "string"
         },
         "path": {
@@ -3121,9 +3129,17 @@
           "type": "string"
         },
         "stepSeconds": {
-          "description": "Access search step, seconds. Independent of AER report cadence.",
+          "description": "Access or lighting search step in seconds. Lighting discovery caps the step at 60 s.",
           "format": "double",
           "type": "number"
+        },
+        "sunSource": {
+          "description": "Lighting only. Defaults to pinned de440s with naif0012.tls. Explicit analyticPreview is low precision.",
+          "enum": [
+            "de440s",
+            "analyticPreview"
+          ],
+          "type": "string"
         },
         "target": {
           "description": "Object the report is about.",
@@ -3139,7 +3155,7 @@
           "type": "number"
         },
         "toleranceSeconds": {
-          "description": "Access event time tolerance, seconds.",
+          "description": "Access or lighting event bracket tolerance in seconds.",
           "format": "double",
           "type": "number"
         },

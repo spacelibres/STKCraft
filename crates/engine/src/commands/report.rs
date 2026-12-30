@@ -217,6 +217,12 @@ pub(crate) fn cmd_report_preview(engine: &mut Engine, params: &Value) -> Result<
 
 pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let response: Result<Value, EngineError> = (|| {
+        if params.get("kind").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("lighting")) {
+            return crate::lighting::generate(engine, params);
+        }
+        if params.get("sunSource").is_some() {
+            return Err(invalid_params("sunSource requires a lighting report"));
+        }
         if params.get("kind").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("lla")) {
             return crate::lla::generate(engine, params);
         }

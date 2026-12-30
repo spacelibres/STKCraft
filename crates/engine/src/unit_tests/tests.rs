@@ -1,4 +1,6 @@
 use super::*;
+#[path = "lighting.rs"]
+mod lighting;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -782,6 +784,27 @@ pub(super) fn vallado_00005() -> Engine {
         )
         .unwrap();
     engine
+}
+
+#[test]
+fn satellite_lighting_requires_solar_provenance_and_finds_both_penumbras() {
+    let mut engine = vallado_00005();
+    engine.execute("scenario.set", &json!({"startMinutes":0,"durationMinutes":720})).unwrap();
+    let mut args = json!({"kind":"lighting","target":"Vanguard","stepSeconds":60,"toleranceSeconds":0.01});
+    assert!(engine.execute("report.preview", &args).unwrap_err().to_string().contains("DE440s"));
+    args["sunSource"] = json!("analyticPreview");
+    let response = engine.execute("report.preview", &args).unwrap();
+    let rows = response["intervals"].as_array().unwrap();
+    assert!(rows.windows(3).any(|w| w[0]["state"] == "penumbra" && w[1]["state"] == "umbra" && w[2]["state"] == "penumbra"));
+    assert_eq!(response["stateContext"]["lighting"]["sunSource"], "analyticPreview");
+    assert_eq!(response["stateContext"]["accuracy"], "unverified");
+    assert_eq!(response["count"], rows.len());
+    let sum: u128 = rows.iter().map(|r| r["durationNs"].as_str().unwrap().parse::<u128>().unwrap()).sum();
+    assert_eq!(sum, 720 * 60 * 1_000_000_000);
+    args["expectedContextSha256"] = response["stateContext"]["lighting"]["contextSha256"].clone();
+    assert_eq!(response, engine.execute("report.generate", &args).unwrap());
+    args["stepSeconds"] = json!(30);
+    assert!(matches!(engine.execute("report.preview", &args), Err(EngineError::StaleAnalysis)));
 }
 
 // Compare the published TEME state directly, including velocity.

@@ -15,6 +15,7 @@ pub mod access;
 pub mod aer;
 pub mod chain;
 pub mod intervals;
+pub mod lighting;
 pub mod orbit;
 mod plot;
 

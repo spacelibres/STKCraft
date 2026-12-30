@@ -6,6 +6,7 @@
 mod drag;
 mod gravity;
 mod lunisolar;
+pub use lunisolar::{Illumination, earth_lighting};
 mod propagator;
 mod sgp4;
 

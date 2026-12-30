@@ -210,6 +210,7 @@ STKCraft 严格采用 [storytold](https://github.com/storytold) Craft 系列的�
   hardware-parity,localization-parity,ccsds-parity,ccsds-standards,mathlib,knowledge-and-skills,control-protocol,cli,mcp,releasing,contributors}.md`、`docs/adr/`。
 - **文档约定**：每篇文档在标题后首行状态行（Last reviewed / Last updated / Change / Target）、末节 `## Revision history`、量化的 measured/estimated/target 标注、
   诚实的缺口语言；进度日志按 RFC-0017 用 `docs/progress.d/` 片段维护。
+- [地球卫星光照时段](docs/lighting-times.md)提供日照、半影和本影的 UTC 起止、TAI 时长和边界范围。
 - [轨道对测](docs/orbit-comparison.md)由验收者本地执行。先固定计划，再测量和回放。公开样本不计入 STK 实测。
 - `cargo xtask ci` 检查格式、Clippy、测试、资产、依赖分层、文档、知识包和 WASM。CI 统一调用
   `storytold/craft-common-actions`。
