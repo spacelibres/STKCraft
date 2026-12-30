@@ -7,6 +7,9 @@
 	Save chain	チェーンを保存
 	Update chain	チェーンを更新
 	Compute chain	チェーンを計算
+	Longest remaining path	残り時間が最長の経路
+	Shortest remaining path	残り時間が最短の経路
+	Handovers	切替回数
 	Constellation	コンステレーション
 	Constellations	コンステレーション一覧
 	Members	メンバー

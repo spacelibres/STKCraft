@@ -7,6 +7,9 @@
 	Save chain	체인 저장
 	Update chain	체인 업데이트
 	Compute chain	체인 계산
+	Longest remaining path	남은 시간이 가장 긴 경로
+	Shortest remaining path	남은 시간이 가장 짧은 경로
+	Handovers	전환 횟수
 	Constellation	위성군
 	Constellations	위성군 목록
 	Members	구성원

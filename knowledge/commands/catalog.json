@@ -1099,6 +1099,14 @@
       "additionalProperties": false,
       "description": "Solve all complete paths without writing tracks or results into the project.",
       "properties": {
+        "durationOrder": {
+          "description": "Optional duration routing. At acquisition or loss choose the longest or shortest remaining strand window and hold to its end. Ties favor the first strand.",
+          "enum": [
+            "longest",
+            "shortest"
+          ],
+          "type": "string"
+        },
         "includeTransitions": {
           "description": "Include event evidence for the underlying directed connections.",
           "type": "boolean"

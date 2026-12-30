@@ -54,6 +54,7 @@ fn every_command_is_described_with_a_closed_object_schema() {
         assert_eq!(schema["properties"]["definition"]["properties"]["connections"]["maxItems"], 8);
     }
     assert_eq!(params::required_keys(&engine.param_schema("chain.access").unwrap()), ["name"]);
+    assert_eq!(engine.param_schema("chain.access").unwrap()["properties"]["durationOrder"]["enum"], json!(["longest", "shortest"]));
     assert_eq!(params::required_keys(&engine.param_schema("object.create.constellation").unwrap()), ["name", "memberIds"]);
     assert_eq!(params::required_keys(&engine.param_schema("constellation.access").unwrap()), ["name", "anchorId", "role", "restriction"]);
     let schema = engine.param_schema("kernel.pointing").unwrap();
@@ -608,18 +609,40 @@ fn chain_traces_distinguish_failures_without_names() {
         assert!(e.execute("object.create.chain", &edit).is_err());
         e.execute("chain.set", &edit).unwrap();
         assert!(e.execute("chain.set", &json!({"name":name,"definition":null})).is_err());
-        e.execute("chain.access", &json!({"name":name})).unwrap();
+        let mut reply = e.execute("chain.access", &json!({"name":name,"durationOrder":"longest"})).unwrap();
+        let ObjectRef::Chain(chain) = e.require_scenario().unwrap().object(name).unwrap() else { panic!("missing chain") };
+        use crate::intervals::{DurationOrder, checked_chain_route};
+        checked_chain_route(chain, &reply, DurationOrder::Longest).unwrap();
+        assert!(stkcraft_report::intervals::route_by_duration((0., 1.), &[], DurationOrder::Longest).is_err());
+        let total = reply["chain"]["routing"]["totalNs"].take();
+        reply["chain"]["routing"]["totalNs"] = json!("forged");
+        assert!(checked_chain_route(chain, &reply, DurationOrder::Longest).is_err());
+        reply["chain"]["routing"]["totalNs"] = total;
+        let epoch = reply["intervalReport"]["epochTai"].clone();
+        reply["intervalReport"]["epochTai"]["nanoseconds"] = json!(1_000_000_000);
+        assert!(checked_chain_route(chain, &reply, DurationOrder::Longest).is_err());
+        reply["intervalReport"]["epochTai"] = epoch;
+        reply["tracks"] = json!([]);
+        assert!(checked_chain_route(chain, &reply, DurationOrder::Longest).is_err());
         assert!(e.execute("chain.access", &json!({"name":name,"includeTransitions":0})).is_err());
     });
     let history: Vec<_> = log.iter().filter(|row| row["function"] == "engine::is_history_mutation").collect();
     assert!(history.iter().any(|row| row["input"]["command"] == "chain.set" && row["output"]["mutation"] == true));
     assert!(history.iter().any(|row| row["input"]["command"].is_null() && row["output"]["mutation"] == false));
-    for id in ["engine::cmd_create_chain", "engine::cmd_set_chain", "engine::cmd_chain_access"] {
+    for id in [
+        "engine::cmd_create_chain",
+        "engine::cmd_set_chain",
+        "engine::cmd_chain_access",
+        "engine::intervals::project_chain",
+        "engine::intervals::checked_chain_route",
+        "report::intervals::route_by_duration",
+    ] {
         let events = log.iter().filter(|e| e["function"] == id).collect::<Vec<_>>();
         assert!(events.iter().any(|e| e["error"].is_null()), "{id}");
         assert!(events.iter().any(|e| e["error"].is_string()), "{id}");
         assert!(!serde_json::to_string(&events).unwrap().contains(name));
     }
+    assert!(log.iter().any(|v| v["function"] == "engine::intervals::routing_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
 }
 
 #[test]

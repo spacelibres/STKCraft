@@ -2312,3 +2312,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Persist endpoint IDs, directed links and filters. Reject unused links, cycles, repeated pairs and references to groups. Check removal and undo.
 2. Solve each leg once. Intersect the windows on each complete path, then take their union. Check that a simultaneous pair on different relays cannot produce a path.
 3. Check the object tree, saved timeline isolation, local MCP, generated Skill and hosted denial. Verify reported tick arithmetic separately from event detection and STK comparison.
+
+### P2et · F15 / H4 · Remaining-duration routing
+
+1. Reuse solved windows and the shared TAI sweep. Keep the original command response when no policy is supplied.
+2. Check stable ties, loss, gaps and instantaneous handovers against exhaustive small schedules and the integer Lean lemma.
+3. Compare the editor with local read-only MCP, validate candidate order and reject stale reports. Keep hosted access closed.

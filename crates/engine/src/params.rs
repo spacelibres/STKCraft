@@ -132,6 +132,13 @@ pub struct ChainEdit {
     definition: Option<IgnoredAny>,
 }
 
+#[derive(JsonSchema)]
+#[schemars(rename_all = "lowercase")]
+enum StrandOrder {
+    Longest,
+    Shortest,
+}
+
 /// Solve all complete paths without writing tracks or results into the project.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -143,6 +150,10 @@ pub struct ChainAccess {
     #[serde(default)]
     #[schemars(with = "bool")]
     include_transitions: Option<IgnoredAny>,
+    /// Optional duration routing. At acquisition or loss choose the longest or shortest remaining strand window and hold to its end. Ties favor the first strand.
+    #[serde(default)]
+    #[schemars(with = "StrandOrder")]
+    duration_order: Option<IgnoredAny>,
 }
 
 /// Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.

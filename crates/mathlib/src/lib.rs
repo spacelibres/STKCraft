@@ -27,6 +27,8 @@ pub const TRANSITION_PROOF_SHA256: &str = "721d4d10711a087ae982797ec5cd7fbaa824b
 /// Set-theoretic semantics for a supplied family of valid paths. The proof
 /// does not verify graph enumeration, event detection or executable equivalence.
 pub const CHAIN_PROOF_SHA256: &str = "9b094c3492a66388b29006fa583b78d7b3c541cee34de98834bad55d7faad5c9";
+/// Dominance of furthest-end routing for a supplied family of valid strand intervals.
+pub const ROUTING_PROOF_SHA256: &str = "a021afee90c1f818dfb25e978e56bb68d12dca8be46ceb1196a64f0157c1b38b";
 
 pub mod binary64;
 pub mod evidence;

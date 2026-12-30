@@ -19,6 +19,34 @@ fn network() -> (Engine, Value) {
 }
 
 #[test]
+fn duration_route_is_opt_in_and_uses_the_same_chain_snapshot() {
+    let (mut e, create) = network();
+    e.execute("object.create.chain", &create).unwrap();
+    let revision = e.scene_revision();
+    let legacy = e.execute("chain.access", &json!({"name":"Relay"})).unwrap();
+    assert!(legacy["chain"].get("routing").is_none());
+    let mut digests = Vec::new();
+    for order in ["longest", "shortest"] {
+        let params = json!({"name":"Relay","durationOrder":order});
+        let mut value = e.prepare_analysis("chain.access", params).unwrap().run().publish(&e).unwrap();
+        let route = value["chain"].as_object_mut().unwrap().remove("routing").unwrap();
+        assert_eq!(value, legacy);
+        assert_eq!(route["durationOrder"], order);
+        assert_eq!(route["chainContextSha256"], legacy["chain"]["contextSha256"]);
+        assert_eq!(route["totalNs"], legacy["chain"]["complete"]["totalNs"]);
+        assert_eq!(route["handoverCount"], 0);
+        assert_eq!(route["segments"].as_array().unwrap().len(), legacy["chain"]["complete"]["count"].as_u64().unwrap() as usize);
+        assert!(route["segments"].as_array().unwrap().iter().all(|v| v["strandNumber"] == 1 && v["rankedStrands"] == json!([1])));
+        digests.push(route["routingSha256"].as_str().unwrap().to_owned());
+    }
+    assert_ne!(digests[0], digests[1]);
+    for bad in [json!(""), json!("distance"), json!(null), json!(1), json!(["longest"])] {
+        assert!(e.execute("chain.access", &json!({"name":"Relay","durationOrder":bad})).is_err());
+    }
+    assert_eq!(revision, e.scene_revision());
+}
+
+#[test]
 fn chain_jobs_reject_replaced_connections_even_if_the_name_and_endpoints_survive() {
     let (mut engine, mut edit) = network();
     let args = json!({"name":"Relay"});

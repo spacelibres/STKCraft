@@ -17,9 +17,9 @@
 
 [![Constellation inspector with two ground stations selected beside the scene tree and Earth orbits](../screenshots/en-constellation.png)](../screenshots/en-constellation.png)
 
-**Multi-hop access** Pin directed tracks with line of sight, enter a name in the timeline view editor and choose **Save chain**, then **Compute chain**. The blue Relay row shows when Goldstone can reach Madrid through at least one complete route. Each relay needs both legs at the same time.
+**Multi-hop access** Pin directed line-of-sight tracks in the timeline, enter a name and choose **Save chain**. Use the adjacent icons to pick the longest or shortest remaining window. Blue shows when at least one complete route is available. The last row shows the selected route. Hover over a segment for its candidate ranking.
 
-[![Four connection tracks and the combined Relay row below the globe, with the directed links in Properties](../screenshots/en-chain.png)](../screenshots/en-chain.png)
+[![The shortest policy starts on ISS, switches to GPS BIIR-5 and reconnects via ISS after a gap](../screenshots/en-chain.png)](../screenshots/en-chain.png)
 
 | Ground tracks | Saturn system |
 | :--- | :--- |
@@ -27,7 +27,9 @@
 | **Access analysis** | **Orbit report** |
 | [![Goldstone to ISS constraints, window times and durations](../screenshots/en-access.png)](../screenshots/en-access.png) | [![ISS orbit preview showing ICRF coordinates in kilometres against elapsed TAI minutes](../screenshots/en-orbit-report.png)](../screenshots/en-orbit-report.png) |
 
-Select any image for the full resolution. These desktop captures use the built-in demo scenario with historical orbital elements. The constellation and chain views show the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
+West and East are synthetic ground stations at 30° N, height 0 km, at 10° E and 11° E respectively. The example runs from 96 to 210 TAI minutes after the epoch, starting when both relays are available to show a handover. The shortest policy switches once and the longest never switches. Both cover the same duration. Reconnecting after a gap does not count as a handover.
+
+Select any image for the full resolution. These desktop captures use the demo scenario with historical orbital elements. The constellation and chain views show the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
 
 ### Integration and versions
 

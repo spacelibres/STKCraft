@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-30 · P2es
+Updated 2026-12-30 · P2et
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2et · Selecting a route by remaining time
+
+For local `chain.access`, omit `durationOrder` for coverage only or pass `{"name":"Relay","durationOrder":"longest"}`. The desktop timeline starts with `longest` and also offers `shortest`. Both use `stkcraft_report::intervals::route_by_duration`. At acquisition or loss, rank all available paths by the remaining part of their current window. Ties prefer the smaller strand number. Hold the winner until loss, even when another route becomes available. [STK Strand Analysis](https://help.agi.com/stk/Content/chains/chain_optimalpath.htm) describes sampling. Here the decisions use the supplied half-open TAI windows at their solved boundaries.
+
+Read `chain.routing.segments` in order. `rankedStrands`, `strandNumber` and `windowNumber` use one-based indices into the paths and their respective windows. Only continuous changes count as handovers. Check decimal nanoseconds and the routing digest against the same chain context. Lean checks remaining-time order and a minimum step count for longest-first coverage of each connected interval under instantaneous switching. This assumes valid windows and legal decisions. It excludes link physics, window detection accuracy, Rust refinement and comparison with STK. Hosted permissions are unchanged.
 
 ### P2es · Directed chains
 

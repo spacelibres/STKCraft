@@ -1059,7 +1059,7 @@ fn timeline_iss_coincidence_switches_threshold_and_exports_exact_windows() {
     app.language = Language::En;
     app.windows.timeline = true;
     app.timeline.view_name = "Europe".into();
-    app.finish_timeline_view(Ok((reply, rev.clone())));
+    app.finish_timeline_view(Ok((reply, rev.clone())), None);
     app.run_command("ui.timeline.intervals");
     let pos = frame(&mut app, &ctx, vec![]).position("Concurrent ≥ 2/3");
     click(&mut app, &ctx, pos);
@@ -1314,6 +1314,24 @@ fn chain_editor_submits_the_saved_graph_and_reuses_the_actual_timeline() {
     assert_eq!(app.selected.as_deref(), Some("Relay"), "{}", app.timeline.view_status);
     assert!(app.windows.timeline && app.windows.inspector);
     assert!(app.windows.expanded && frame(&mut app, &ctx, vec![]).has("Chain · Relay"));
+    assert!(frame(&mut app, &ctx, vec![]).has("Longest remaining path"));
+    app.run_command("ui.timeline.chain_shortest");
+    assert!(!app.open_chain_with_order("Relay", DurationOrder::Longest));
+    crate::tests::finish_panel_analysis(&mut app);
+    assert!(frame(&mut app, &ctx, vec![]).has("Shortest remaining path"));
+    let (reply, rev) = {
+        let mut engine = app.engine.lock().unwrap();
+        let result = engine.execute("chain.access", &json!({"name":"Relay","durationOrder":"longest"})).unwrap();
+        (result, engine.scene_revision().unwrap())
+    };
+    let mut corrupted = reply.clone();
+    corrupted["chain"]["routing"]["handoverCount"] = json!(777);
+    use stkcraft_engine::intervals::DurationOrder;
+    app.finish_timeline_view(Ok((corrupted, rev.clone())), Some(DurationOrder::Longest));
+    assert!(!app.timeline.view_status.is_empty());
+    app.finish_timeline_view(Ok((reply, rev)), Some(DurationOrder::Shortest));
+    assert!(!app.timeline.view_status.is_empty());
+    assert!(frame(&mut app, &ctx, vec![]).has("Shortest remaining path"));
     let props = panel(&mut app, &ctx, StkApp::draw_properties, vec![]);
     assert!(props.has("Goldstone") && props.has("Madrid"));
     app.timeline.view_name = "Rebuilt".into();
@@ -1343,7 +1361,7 @@ fn timeline_named_views_replay_atomically_and_do_not_reuse_a_stale_selection() {
     assert!(app.range_command("mark_in"));
     // A malformed final row must leave the entire previous stack intact.
     incomplete["tracks"][1]["windows"] = json!([{"startMinutes":1,"endMinutes":0}]);
-    app.finish_timeline_view(Ok((incomplete, rev)));
+    app.finish_timeline_view(Ok((incomplete, rev)), None);
     assert!(Arc::ptr_eq(&initial, &app.displayed_access(&app.engine.lock().unwrap(), false).unwrap().events));
     app.run_command("ui.timeline.replay");
     assert!(app.panel_analysis.is_some());
@@ -2809,7 +2827,7 @@ fn timeline_repeated_pair_preserves_thresholds_and_track_numbers() {
     app.timeline.view_name = "Peak".into();
     app.windows.timeline = true;
     let ctx = egui::Context::default();
-    app.finish_timeline_view(Ok((reply, rev)));
+    app.finish_timeline_view(Ok((reply, rev)), None);
     let initial = frame(&mut app, &ctx, vec![]);
     assert!(initial.position("El ≥ 10.69433°").y < initial.position("El ≥ 10.6943°").y);
     assert!(initial.has("El ≥ 10.6942°"));
@@ -3032,7 +3050,7 @@ fn timeline_active_iss_layers_keep_colors_and_full_durations() {
     let mut app = StkApp::new(Arc::clone(&shared));
     app.windows.timeline = true;
     app.timeline.view_name = "Strip".into();
-    app.finish_timeline_view(Ok((reply, rev.clone())));
+    app.finish_timeline_view(Ok((reply, rev.clone())), None);
     let paint = |app: &mut StkApp| {
         let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1950., 840.)));
         let mut out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |root| {
@@ -3211,7 +3229,7 @@ fn analysis_period_from_real_access_invalidates_old_reports_and_replays_saved_la
     let mut app = StkApp::new(shared.clone());
     app.windows.timeline = true;
     app.timeline.view_name = "Rate".into();
-    app.finish_timeline_view(Ok((reply.clone(), revision)));
+    app.finish_timeline_view(Ok((reply.clone(), revision)), None);
     shared.lock().unwrap().execute("time.set", &json!({"minutes":start.midpoint(stop)})).unwrap();
     assert!(app.range_command("mark_clip"));
     assert!(app.range_command("edit_period"));

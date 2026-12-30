@@ -111,7 +111,9 @@ pub(super) fn tracks(
     let schedule = layers.schedule.applied.as_deref().filter(|_| !layers.solo);
     let after_sources = rows.len();
     let schedule_rows = usize::from(schedule.is_some());
-    let chain_index = layers.chain.as_ref().map(|(name, series)| {
+    let chain_index = layers.chain.as_ref().map(|summary| {
+        let name = &summary.name;
+        let series = &summary.route.coverage.any;
         let i = rows.len();
         rows.push(Row {
             pin: None,
@@ -123,6 +125,19 @@ pub(super) fn tracks(
             derived: None,
             visible: !layers.solo,
             color: t.interval,
+        });
+        let service = &summary.route.service;
+        let longest = summary.route.order == stkcraft_engine::intervals::DurationOrder::Longest;
+        rows.push(Row {
+            pin: None,
+            name: lang.t(if longest { "Longest remaining path" } else { "Shortest remaining path" }).into(),
+            filters: Default::default(),
+            view: duration::Projection::new(None, &service.windows, &service.spans),
+            spans: &service.spans,
+            constraints: &[],
+            derived: None,
+            visible: !layers.solo,
+            color: t.interval_active,
         });
         i
     });
@@ -390,7 +405,8 @@ pub(super) fn tracks(
     let mut connectors = 0usize;
     let (mut active_clips, mut duration_labels) = (0usize, 0usize);
     for (i, row) in rows.iter().enumerate() {
-        let chain = chain_index == Some(i);
+        let routing = chain_index.is_some_and(|first| i == first + 1);
+        let chain = chain_index == Some(i) || routing;
         let derived = chain || row.derived.is_some();
         let gap = if i >= after_sources { schedule_rows } else { 0 };
         let y = access_base + (i + 1 + gap) as f32 * h;
@@ -428,7 +444,9 @@ pub(super) fn tracks(
             painter.hline(rect.x_range(), if source < dest { row_rect.bottom() } else { row_rect.top() }, Stroke::new(2.0, t.interval));
         }
         painter.hline(rect.x_range(), row_rect.top(), Stroke::new(1.0, tint(0.18)));
-        if chain {
+        if routing {
+            icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Schedule, t.track_text);
+        } else if chain {
             icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Link, t.track_text);
         } else if row.derived.is_some() && layers.pair.is_some() {
             icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Difference, t.track_text);
@@ -495,7 +513,9 @@ pub(super) fn tracks(
         if let Some(p) = hovered
             && p.x < left
         {
-            tip = Some(if let (Some(kind), Some(pair)) = (row.derived, layers.pair.as_ref()) {
+            tip = Some(if routing {
+                name.clone()
+            } else if let (Some(kind), Some(pair)) = (row.derived, layers.pair.as_ref()) {
                 pair.description(kind, lang)
             } else if derived {
                 lang.t("Includes hidden pins").to_owned()
@@ -613,10 +633,16 @@ pub(super) fn tracks(
                 } else {
                     Stroke::NONE
                 };
-                painter.rect(clip, 2., row.color, outline, egui::StrokeKind::Inside);
-                if clip.width() > 38. {
+                let step = layers.chain.as_ref().filter(|_| routing).and_then(|summary| summary.route.steps.get(index));
+                let color = step.and_then(|s| t.tracks.get(s.strand)).copied().unwrap_or(row.color);
+                painter.rect(clip, 2., color, outline, egui::StrokeKind::Inside);
+                if step.is_some_and(|s| s.handover) && bar.left >= start {
+                    painter.vline(l, clip.y_range(), Stroke::new(1.5, t.track));
+                }
+                if clip.width() > 38. || routing && clip.width() > 23. {
                     let text = painter.with_clip_rect(clip);
-                    let label = text.text(pos2(l + 5., y), Align2::LEFT_CENTER, format!("#{}", index + 1), FontId::monospace(11.), t.clip_ink);
+                    let number = step.map_or_else(|| format!("#{}", index + 1), |s| format!("P{}", s.strand + 1));
+                    let label = text.text(pos2(l + 5., y), Align2::LEFT_CENTER, number, FontId::monospace(11.), t.clip_ink);
                     // Duration is based on the solved endpoints, even when a
                     // zoomed viewport shows only part of the clip.
                     if r - label.right() > 53. {
@@ -646,7 +672,7 @@ pub(super) fn tracks(
                 {
                     // Enlarge narrow hit targets only in empty space. Otherwise
                     // a nearby short pass could steal a click inside a long one.
-                    let actual = (x(bar.left)..=x(bar.right)).contains(&p.x);
+                    let actual = if routing { (x(bar.left)..x(bar.right)).contains(&p.x) } else { (x(bar.left)..=x(bar.right)).contains(&p.x) };
                     let distance = (p.x - (x(bar.left) + x(bar.right)) * 0.5).abs();
                     if (actual && !direct) || (actual == direct && distance < nearest) {
                         direct = actual;
@@ -660,6 +686,16 @@ pub(super) fn tracks(
                             span.duration_ns,
                             lang.t("Go to midpoint")
                         ));
+                        if let Some((step, summary)) = step.zip(layers.chain.as_ref())
+                            && let Some(text) = &mut tip
+                        {
+                            for (position, &id) in step.ranked.iter().enumerate() {
+                                if let Some(path) = summary.paths.get(id) {
+                                    let selected = position + 1;
+                                    text.push_str(&format!("\n{selected}. P{}  {path}", id + 1));
+                                }
+                            }
+                        }
                         if row.view.grouped.is_some()
                             && let Some((id, _, group)) = row.view.member(rank)
                             && let Some(text) = &mut tip
@@ -768,7 +804,7 @@ pub(super) fn tracks(
     }
     stkcraft_trace::function_result("ui::timeline::tracks", || {
         json!({"input":{"range_minutes":axis.range,"minutes":minutes,"time_scale":"TAI","tracks":rows.len(),"duration_filter":layers.duration.applied.is_some(),"daily_eop":daily,"rotation":scene.earth_rotation().model(),"width_pt":rect.width()},
-            "output":{"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
+            "output":{"route_steps":layers.chain.as_ref().map(|s|s.route.steps.len()),"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
     });
     Edit { jump, mark, toggle, solo, reorder, picked, detail, schedule_index }
 }

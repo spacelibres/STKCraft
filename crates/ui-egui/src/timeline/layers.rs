@@ -11,10 +11,17 @@ pub(super) struct Layer {
     pub swatch: usize,
 }
 
+pub(super) struct ChainSummary {
+    pub name: String,
+    pub route: stkcraft_engine::intervals::DurationRoute,
+    /// Path order is the fixed graph order, independent of lane reordering.
+    pub paths: Vec<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Layers {
     /// Complete paths are derived from all pins, including hidden connections.
-    pub chain: Option<(String, stkcraft_engine::intervals::Series)>,
+    pub chain: Option<ChainSummary>,
     pub comparison: Option<Arc<Comparison>>,
     pub pair: Option<Arc<difference::Pair>>,
     pub schedule: schedule::Editor,

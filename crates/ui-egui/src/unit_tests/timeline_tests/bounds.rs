@@ -70,7 +70,7 @@ fn capture(tag: &str) -> (StkApp, egui::Context, Value) {
 
 fn publish(app: &mut StkApp, data: Value) {
     let rev = app.engine.lock().unwrap().scene_revision().unwrap();
-    app.finish_timeline_view(Ok((data, rev)));
+    app.finish_timeline_view(Ok((data, rev)), None);
 }
 
 #[test]

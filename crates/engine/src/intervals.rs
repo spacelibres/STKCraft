@@ -1,6 +1,7 @@
 //! Shared adapter for the in-memory access results used by the editor and
 //! timeline.compute. No command accepts previously calculated rows as input.
 use crate::*;
+mod strand;
 pub use stkcraft_compute_api::timeline::durations::{
     IntervalEnd, IntervalLimit, OrdinalSelection, checked_difference, checked_grouping, checked_time_offset, parse_duration_seconds,
     selected_difference, selected_intervals, selected_time_offset,
@@ -15,9 +16,12 @@ pub use stkcraft_compute_api::timeline::transitions::offset::{TimeOffset, source
 pub use stkcraft_compute_api::timeline::transitions::{Change, Coverage, Lane, Schedule, ScheduleRow, ScheduleStatus, Transitions};
 use stkcraft_compute_api::timeline::transitions::{Input, Source};
 use stkcraft_compute_api::timeline::{COINCIDENCE_ALGORITHM, INTERVAL_ALGORITHM, report_digest};
+pub use stkcraft_report::intervals::{DurationOrder, DurationRoute};
 pub use stkcraft_report::intervals::{Operation, Series, Span, Table, combine};
 use stkcraft_scenario::timeline::{MAX_PINNED_INTERVALS, MAX_TRACKS};
 use stkcraft_trace::function_result;
+pub use strand::checked_chain_route;
+pub(crate) use strand::project_chain;
 
 /// Read machine values once. Never parse the formatted report columns.
 pub fn windows_from_result(row: &Value) -> Option<Vec<(f64, f64)>> {

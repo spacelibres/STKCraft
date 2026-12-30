@@ -8,6 +8,9 @@
 	Save chain	Save chain
 	Update chain	Update chain
 	Compute chain	Compute chain
+	Longest remaining path	Longest remaining path
+	Shortest remaining path	Shortest remaining path
+	Handovers	Handovers
 	Constellation	Constellation
 	Constellations	Constellations
 	Members	Members

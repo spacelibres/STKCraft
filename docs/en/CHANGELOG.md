@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.146] - 2026-12-30
+
+### Changes
+
+- P2et · 2026-12-30 · F15 / H4 · Route by remaining strand duration. Record the candidate order, source window, continuous handovers and restarts. Color the floating timeline by strand.
+
+### Migration
+
+- P2et · Project storage is unchanged. Omit durationOrder to preserve the previous chain.access response. Set longest or shortest to include routing. Hosted tool permissions are unchanged.
+
+### Validation
+
+- P2et · Reproduced the unknown parameter on 0.1.145. Lean 4 and mathlib4 checked remaining-duration order and the step bound for longest-first coverage on integer ticks. Checked all 4096 masks on three paths and four ticks. The two language examples matched local read-only MCP. An external Rust check found 5418.28125 seconds of coverage for both policies with zero and one handover respectively.
+
+### Limitations
+
+- P2et · Instantaneous switching with no retargeting, setup costs, signal delay or bandwidth. The theorem assumes valid windows and legal choices. Orbit accuracy and whole-program correctness remain unverified.
+
 ## [0.1.145] - 2026-12-30
 
 ### Changes
