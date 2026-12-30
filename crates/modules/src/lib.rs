@@ -46,10 +46,10 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.15";
+    pub const VERSION: &str = "0.1.16";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "e80045bb2a6e006dc37e64057717f832daa65de6";
-    pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
+    pub const REVISION: &str = "98e4d3a6730adff2608dee5c23701f6da65f6e12";
+    pub const BUNDLE_SHA256: &str = "1e1c1c6877f0f44dfb64fa612a91d82eb41ab18fa9bb298a90f29c24dae5212f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
     pub const CK_LAYOUT_SHA256: &str = "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9";
@@ -177,7 +177,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "a87b0ec3dbf6ff1fc5cab15cf1d7e851787998d590bf83f3f3f9b8c03ea0b1d5"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "4987856cdbb72d81f71796c50ee17745f85dbb4c23f2a1a9365cca68ef88307c"),
+        ("formal", "STKCraft-MathLib4", "8d1f7af4e6f60cd95a0b824ecff9e1d596a737bf6d03591dd50f5164c73e888c"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -195,7 +195,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ep",
+        "planRevision":"P2eq",
         "updated":"2026-12-30"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -278,6 +278,8 @@ pub fn catalog() -> Value {
         },
         "geometry":{
             "relative":{"command":"object.relative","provider":"GeoCalc","function":"state_columns","originNaifId":399,
+                 "orbitalFrames":{"primary":"EarthSatellite","axes":["ric","ntc"],"projectionFormula":"frames.rotation.orbital",
+                     "sampledRateFormula":"num.difference.sampled","minimumRateSamples":2,"analyticRotatingRates":false},
                  "frames":["icrf","j2000","gcrf"],"rangeRateFormula":"access.range.rate","proof":"modules.formal.relative",
                  "projectQuery":false,"correction":"none","direction":"toMinusFrom"},
             "osculating":{"command":"object.elements","provider":"GeoCalc","function":"elements_from_state","originNaifId":399,
@@ -381,6 +383,7 @@ pub fn catalog() -> Value {
                     {"tool":atmosphere::US_TOOL,"density":atmosphere::US_DENSITY,"altitudeM":[0,atmosphere::US_MAX_M],"height":"geometric"}],
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
+            "orbitalFrames":{"theorems":["Stkcraft.orbital_ntc","Stkcraft.sampled_secants"],"scope":"realPlanarRotationAndSecants","certified":false},
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
             "relative":{"sourceSha256":formal::RELATIVE_SHA256,"theorems":formal::RELATIVE_THEOREMS,
                 "scope":"realRelativeIdentities","certified":false},

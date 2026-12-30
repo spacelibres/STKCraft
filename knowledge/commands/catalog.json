@@ -1697,6 +1697,10 @@
           "format": "double",
           "type": "number"
         },
+        "orbitalFrames": {
+          "description": "Include satellite-primary RIC and NTC projections and numerical rotating rates. One point gives no sampled rates.",
+          "type": "boolean"
+        },
         "timesMinutes": {
           "description": "Strictly increasing TAI minute offsets from the scenario epoch. Excludes minutes.",
           "items": {

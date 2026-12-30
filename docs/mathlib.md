@@ -2,7 +2,7 @@
 
 # STKCraft 数学公式库（mathlib）
 
-STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中已纳入目录的算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 48 条公式已实现并标为 `public`；目录区块由注册表生成，所有精度与性能数字仍是 `target` 或 `estimated`，没有一项是 `measured`。
+STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中已纳入目录的算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 50 条公式已实现并标为 `public`；目录区块由注册表生成，所有精度与性能数字仍是 `target` 或 `estimated`，没有一项是 `measured`。
 
 数字口径：V0.1.0 剩余 **1,260–1,950 agent-hours**，全对标剩余 **3,840–5,890**；「数值保真/精度」维度权重 12%、V0.1.0 目标 35%（含形式化证明对可审计性的提升）。大盘数字与测量方法见 [target-app-parity.md](target-app-parity.md)，里程碑与排期见 [roadmap.md](roadmap.md)。
 
@@ -50,7 +50,7 @@ STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Ru
 | 形式化层（Lean 4/mathlib4） | M17 60–100 agent-hours；10–15 条核心恒等式 | estimated |
 | 公开公式（public） | 数值方法、时间、坐标与参考系、轨道力学、访问几何、传感器几何、统计七个域各有注册与测试；数量以 M13 计划为准 | target |
 | 规则公式（planned） | 覆盖 FOM 等后续版本公式，只登记 spec，不宣称可用 | target |
-| 当前实现 | 48 条公式为 `public`（纯 Rust 实现）；48 条限定命题通过 Lean，完整算法尚未证明 | measured |
+| 当前实现 | 50 条公式为 `public`（纯 Rust 实现）；50 条限定命题通过 Lean，完整算法尚未证明 | measured |
 
 ## 目录与产物
 
@@ -105,7 +105,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 ### 形式化证明字段
 
-已登记的 48 条公式各有一条限定范围的定理引用，完整算法的 `proofStatus` 均为 `unproved`。排除目录构造器后，公式模块顶层的公开自由函数均已独立登记。全项目总数尚未确定。不得仅按测试类别填入数值容差。验证命令、可信输入和 AI 引用规则见[形式化方法](formal-methods.md)。
+已登记的 50 条公式各有一条限定范围的定理引用，完整算法的 `proofStatus` 均为 `unproved`。排除目录构造器后，公式模块顶层的公开自由函数均已独立登记。全项目总数尚未确定。不得仅按测试类别填入数值容差。验证命令、可信输入和 AI 引用规则见[形式化方法](formal-methods.md)。
 
 ### 完整示例（`astro.sgp4.initl`）
 
@@ -134,7 +134,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 ## 公式目录（按域）
 
-以下目录区块用于固定格式与验收口径，**当前 48 条均为 `public`**；实现与测试在 `crates/mathlib/src/formulas/`，出处与测试向量见注册表。区块由注册表生成，手写文本只解释分组与选择理由。
+以下目录区块用于固定格式与验收口径，**当前 50 条均为 `public`**；实现与测试在 `crates/mathlib/src/formulas/`，出处与测试向量见注册表。区块由注册表生成，手写文本只解释分组与选择理由。
 
 `access`、`sensor`、`coverage` 三个域包含纯几何定义，没有「原始论文」可引，出处登记为 `kind=derived` 加规范依据（WGS84/IERS/IAU 的具体条款）与验证方式；这不是「无出处」，规则见[出处规范](#出处规范)。
 
@@ -144,6 +144,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
+| num.difference.sampled | Sampled rate on an unequal grid | Quadratic Lagrange interpolation differentiated at zero with nodes -l,0,r. Forward and backward boundary secants as in STK Relative Motion, Range Rate Numerical. https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm | crate:stkcraft-frames, command:object.relative | public | scoped: Stkcraft.sampled_secants / algorithm: unproved |
 | num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | public | scoped: Stkcraft.rk4_linear / algorithm: unproved |
 | num.interp.cubic | Two-node cubic Hermite interpolation | Burden and Faires 2011, Numerical Analysis (9th ed.), section 3.4 | Rust API: num::hermite | public | scoped: Stkcraft.cubic_reproduction / algorithm: unproved |
 | num.interp.hermite | Hermite interpolation through values and first derivatives (divided differences on doubled nodes) | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4 | crate:stkcraft-ephem, crate:stkcraft-formats, command:kernel.state | public | scoped: Stkcraft.hermite_endpoints / algorithm: unproved |
@@ -181,6 +182,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 | frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | public | scoped: Stkcraft.passive_length / algorithm: unproved |
 | frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | public | scoped: Stkcraft.hamilton_associative / algorithm: unproved |
 | frames.rotation.enu | Local east, north and up basis | IOGP Guidance Note 7-2, EPSG method 9836, geocentric to topocentric conversion https://epsg.io/9836-method | crate:stkcraft-frames, crate:stkcraft-ephem | public | scoped: Stkcraft.local_enu / algorithm: unproved |
+| frames.rotation.orbital | RIC and NTC orbital axes | STK Help, Relative Motion, primary ephemeris and orbital frame definitions. In-plane orthogonal change of basis. https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm | crate:stkcraft-frames, command:object.relative | public | scoped: Stkcraft.orbital_ntc / algorithm: unproved |
 | frames.rotation.perifocal | Perifocal to reference axes | Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2, perifocal rotation | formulas::orbit::elements_to_state, crate:stkcraft-frames | public | scoped: Stkcraft.perifocal_norm / algorithm: unproved |
 | frames.rotation.quaternion | Rotation matrix to a scalar-first unit quaternion | NAIF SPICE M2Q, Particulars, matrix and quaternion relationship https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/m2q_c.html | crate:stkcraft-frames, crate:stkcraft-ephem | public | scoped: Stkcraft.rotation_quaternion / algorithm: unproved |
 | frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | public | scoped: Stkcraft.equinox_inverse / algorithm: unproved |

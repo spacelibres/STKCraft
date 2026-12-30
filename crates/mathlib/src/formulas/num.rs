@@ -309,9 +309,51 @@ pub fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, h: f64, s: f64) -> Option<f64
     result
 }
 
+/// Differentiate one sampled scalar in its original units per TAI second.
+/// Each neighbor is (positive elapsed seconds from the center, value).
+/// A single neighbor gives the one-sided secant. Never extend the grid.
+pub fn sampled_rate(previous: Option<(f64, f64)>, value: f64, next: Option<(f64, f64)>) -> Option<f64> {
+    let result = (|| {
+        if !value.is_finite() || previous.into_iter().chain(next).any(|(h, v)| !h.is_finite() || h <= 0. || !v.is_finite()) {
+            return None;
+        }
+        let slope = match (previous, next) {
+            (Some((l, a)), Some((r, b))) => {
+                let span = l + r;
+                if !span.is_finite() {
+                    return None;
+                }
+                // The opposite step weights each adjacent slope. An equal
+                // average biases even a quadratic on an uneven grid.
+                ((value - a) / l) * (r / span) + ((b - value) / r) * (l / span)
+            }
+            (Some((l, a)), None) => (value - a) / l,
+            (None, Some((r, b))) => (b - value) / r,
+            (None, None) => return None,
+        };
+        slope.is_finite().then_some(slope)
+    })();
+    stkcraft_trace::function_result("mathlib::num::sampled_rate", || {
+        json!({
+            "input":{"time_scale":"TAI","previous_s_value":previous,"value":value,"next_s_value":next,"source":"num.difference.sampled"},
+            "output":{"units_per_s":result},"error":result.is_none().then_some("invalid_sample_stencil")
+        })
+    });
+    result
+}
+
 /// Numerical-method entries (public).
 pub fn specs() -> Vec<FormulaSpec> {
     vec![
+        public_spec(
+            "num.difference.sampled","Sampled rate on an unequal grid",Domain::Num,
+            r"D_0=\frac{r}{l+r}\frac{f_0-f_-}{l}+\frac{l}{l+r}\frac{f_+-f_0}{r}",
+            Source::new(SourceKind::Derived,"Quadratic Lagrange interpolation differentiated at zero with nodes -l,0,r. Forward and backward boundary secants as in STK Relative Motion, Range Rate Numerical.")
+                .with_url("https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm"),
+            &["l","r","f"],&[("neighborOffsets","s"),("samples","scalar")],&[("slope","scalar/s")],
+            "formulas::num","sampled_rate",&["crate:stkcraft-frames","command:object.relative"],"num.difference.sampled.property",
+        ).with_assumptions(["One or two finite neighbors at positive TAI step lengths. One-sided secants at endpoints.",
+            "Finite differences are sampling dependent. No acceleration model or error bound is assumed."]),
         public_spec(
             "num.integrate.rk4",
             "Classical fourth-order Runge-Kutta step",
@@ -390,6 +432,25 @@ pub fn specs() -> Vec<FormulaSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_rates_recover_unequal_step_quadratics() {
+        // 3 t² − 5 t + 7 at -1, 0, 3 seconds.
+        let prev = Some((1., 15.));
+        let next = Some((3., 19.));
+        assert_eq!(sampled_rate(prev, 7., next), Some(-5.));
+        assert_eq!(sampled_rate(prev, 7., None), Some(-8.));
+        assert_eq!(sampled_rate(None, 7., next), Some(4.));
+        assert_eq!(sampled_rate(None, 7., None), None);
+        for h in [0., -1., f64::INFINITY, f64::NAN] {
+            assert!(sampled_rate(Some((h, 0.)), 7., next).is_none());
+            assert!(sampled_rate(prev, 7., Some((h, 0.))).is_none());
+        }
+        assert!(sampled_rate(prev, f64::NAN, None).is_none());
+        assert!(sampled_rate(prev, 7., Some((1., f64::INFINITY))).is_none());
+        assert!(sampled_rate(None, -f64::MAX, Some((1., f64::MAX))).is_none());
+        assert!(sampled_rate(Some((f64::MAX, 0.)), 0., Some((f64::MAX, 1.))).is_none());
+    }
 
     #[test]
     fn rk4_matches_exponential_growth() {

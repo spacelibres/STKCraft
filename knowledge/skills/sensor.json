@@ -292,6 +292,14 @@
     {
       "id": "access.aer.localRates",
       "role": "access"
+    },
+    {
+      "id": "frames.rotation.orbital",
+      "role": "object.relative with a satellite primary"
+    },
+    {
+      "id": "num.difference.sampled",
+      "role": "sampled rotating rates"
     }
   ],
   "docs": [
@@ -304,5 +312,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "9ad25191f57b"
+  "contentHash": "9f1fb8a2e3ac"
 }

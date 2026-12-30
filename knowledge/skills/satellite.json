@@ -342,6 +342,14 @@
     {
       "id": "orbit.forces.j2j4",
       "role": "HPOP degree 2 only, central gravity and J2"
+    },
+    {
+      "id": "frames.rotation.orbital",
+      "role": "object.relative with a satellite primary"
+    },
+    {
+      "id": "num.difference.sampled",
+      "role": "sampled rotating rates"
     }
   ],
   "docs": [
@@ -354,5 +362,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "08fde5b8cca6"
+  "contentHash": "c54c5ca5256d"
 }

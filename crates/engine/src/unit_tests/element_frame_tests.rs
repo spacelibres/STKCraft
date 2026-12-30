@@ -119,7 +119,42 @@ fn osculating_inputs_require_a_satellite_inertial_axes_and_distinct_tai_epochs()
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Sample scenario plus an Earth element satellite with a bound, verifiable Earth GM.
+#[test]
+fn orbital_frames_distinguish_projected_velocities_and_sampled_rotating_rates() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    let (a, b) = ("GPS BIIR-5", "ISS (ZARYA)");
+    let opt = json!({"from":a,"to":b,"orbitalFrames":true,"timesMinutes":[0.,1.,3.]});
+    let data = engine.execute("object.relative", &opt).unwrap();
+    let rows = data["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(data["orbitalFrames"]["primaryId"], data["fromId"]);
+    for j in 0..3 {
+        let o = &rows[j]["orbital"];
+        let rates = &o["sampledRates"];
+        assert_eq!(rates["method"], ["forward", "centered", "backward"][j]);
+        for frame in ["ric", "ntc"] {
+            let pos = |i: usize, k: usize| rows[i]["orbital"][frame]["positionKm"][k].as_f64().unwrap();
+            let mut different = false;
+            for k in 0..3 {
+                let f = (pos(1, k) - pos(0, k)) / 60.;
+                let g = (pos(2, k) - pos(1, k)) / 120.;
+                let expected = [f, (2. * f + g) / 3., g][j];
+                let rate = rates[format!("{frame}KmS")][k].as_f64().unwrap();
+                assert!((rate - expected).abs() < 1e-12);
+                different |= (rate - o[frame]["inertialVelocityDiffKmS"][k].as_f64().unwrap()).abs() > 1e-6;
+            }
+            assert!(different);
+        }
+        let one = engine.execute("object.relative", &json!({"from":a,"to":b,"minutes":([0.,1.,3.][j]),"orbitalFrames":true})).unwrap();
+        assert_eq!(one["samples"][0]["orbital"]["ric"], o["ric"]);
+        assert!(one["samples"][0]["orbital"]["sampledRates"].is_null());
+    }
+    for bad in [json!({"from":a,"to":b,"orbitalFrames":1}), json!({"from":a,"to":b,"orbitalFrames":null})] {
+        assert!(engine.execute("object.relative", &bad).is_err());
+    }
+}
+
 #[test]
 fn relative_states_match_each_inertial_endpoint_and_reject_incompatible_inputs() {
     let mut engine = Engine::new();

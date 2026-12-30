@@ -4,6 +4,10 @@
 
 STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-mathlib`）与**形式化规范/证明**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，`stkcraft-formal`）。mathlib4 是形式化数学库，不是数值库，也没有可被 Rust 直接调用的运行时——把它当“数学依赖”嵌入产品会带来 GB 级工具链、分钟级构建和不可控的运行时，因此只作为**开发期证明层**。
 
+## P2eq
+
+[固定来源](https://github.com/spacelibres/STKCraft-MathLib4/blob/98e4d3a6730adff2608dee5c23701f6da65f6e12/formal/Stkcraft/Scientific.lean)中，`Stkcraft.orbital_ntc` 假设 RIC 已正交归一，证明平面旋转保长且可逆。若速度在 R、I 的单位分量为 u、v，且 v 为正，N、T 分量为 vR−uI、uR+vI。`Stkcraft.sampled_secants` 证明对二次多项式，左、右时间间隔 l、r 为正时，左右差商的加权和恰等于中心导数。权重为 r/(l+r)、l/(l+r)。采样轨道的误差上界、近径向条件和浮点实现仍待证。
+
 ## P2ep
 
 [Relative.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e80045bb2a6e006dc37e64057717f832daa65de6/formal/GeoCalc/Relative.lean) 对同一惯性基底下的可微状态求距离平方的导数，要求距离非零。七条命题含正负轴符号、反向观测、局部角速度投影及速率平方分解。核对 `providerPins.formal.relativeSha256` 和 `modules.formal.relative.sourceSha256`。未证明传播器速度等于采样位置的导数，也未证明浮点实现。
@@ -16,7 +20,7 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 
 ## 算法证据要求
 
-所有科学算法都必须有数学依据和明确的证明义务。**注册表收录 48 条限定范围的命题和 6 条开普勒单次输出证明，完成 Rust 可执行实现对应证明的算法为 0 个。** 全项目算法总数尚未确定。编译成功、文献引用或单次样例吻合都不足以扩大结论。
+所有科学算法都必须有数学依据和明确的证明义务。**注册表收录 50 条限定范围的命题和 6 条开普勒单次输出证明，完成 Rust 可执行实现对应证明的算法为 0 个。** 全项目算法总数尚未确定。编译成功、文献引用或单次样例吻合都不足以扩大结论。
 
 1. 先登记公式 ID 和真实的 Rust 入口，说明公开模型、单位、参考系、时间尺度、系数归一化、假设、错误条件和调用位置。宣称具体命令使用某算法前，还要核实命令实际走过的调用路径。
 2. 在 [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/Stkcraft/Scientific.lean) 写出精确命题、公式 ID、适用范围和剩余义务。公共定义放在 `Basic.lean`。实数域证明只在命题假设下有效，每条登记定理只能对应一个公式。
@@ -31,7 +35,7 @@ P2en 使用 GeoCalc [REVIEW-042](https://github.com/spacelibres/STKCraft-Geocalc
 
 P2ei 对 GM 和 RADII 两次查询复用下文的 `ck_scan_miss` 与 `ck_scan_priority`。列表按优先级从高到低排列。只有缺少变量名才算未命中。带来源的值和终止查询的校验错误都算已决结果。两份文件中的两种字段各设五种状态。Rust 测试 `text_pck_checks_all_two_source_definition_combinations` 用由低到高的覆盖规则独立核对全部 625 种组合。两条命题不证明文本解析、算术、单位、浮点实现或物理精度。
 
-[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/PckConstants.lean) 的 SHA-256 为 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`。P2ek 单独固定以下结论。它们不改变 48 个公式的完整证明状态。
+[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/PckConstants.lean) 的 SHA-256 为 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`。P2ek 单独固定以下结论。它们不改变 50 个公式的完整证明状态。
 
 - `pck_gm` 和 `pck_radii` 要求解码后的一个 GM 或三个半轴均为正。`pck_wrong_arity` 与 `pck_not_positive` 分别排除项数不符与含非正值的列表。有限值检查由读取器负责。
 - `pck_distance` 用共同正分母缩放绝对误差。`pck_nearest` 在严格递增的网格上从左右邻点的距离比较推出内部点的全局最近性。`pck_even_neighbor` 区分相邻自然数的奇偶性。下文的有限网格证明覆盖端点，十进制转浮点实现仍须单独验证。
@@ -70,13 +74,13 @@ P2el 复用 `Scientific.lean` 的位模式解码器。证明相邻编码间距�
 
 [Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Quaternion.lean) 研究缩放后的平方范数、归一化乘积、格拉姆矩阵、行列式、角速度表达式中的公共尺度和非零实数 t 对应的 `(t, −t, t, −t)`。这七条命题使用精确实数运算，没有给出二进制浮点、导数样本、插值或 Rust 实现的误差界。
 
-`cargo xtask mathlib` 按 `modules.formal.quaternionScale` 核对独立源码摘要。运行 `cargo xtask lean` 检查执行前后源码、定理顺序和公理。CK 布局审计结果不能替代本组结果。两组均不改变原有 48 条公式声明。
+`cargo xtask mathlib` 按 `modules.formal.quaternionScale` 核对独立源码摘要。运行 `cargo xtask lean` 检查执行前后源码、定理顺序和公理。CK 布局审计结果不能替代本组结果。两组均不改变原有 50 条公式声明。
 
 ### DAF 与 CK 整数布局
 
 [MathLib4 的独立输入](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/CkLayout.lean)以整数控制字段为前提。七条命题覆盖记录定位、分组、固定宽度样本范围、布局总长度、CK2 计数反解及 CK6 小段目录与选取范围。
 
-`cargo xtask mathlib` 核对源码 SHA-256。实际复算使用 `cargo xtask lean`，按 `modules.formal.ckLayout.theorems` 给出的顺序核对所有公理输出。即使传入其他公式证据包，也只使用固定 Git 版本中的 CK 源码。常规 48 条公式证据的条数不变。该审核不保证浮点控制字段解码、Rust 执行或姿态误差。
+`cargo xtask mathlib` 核对源码 SHA-256。实际复算使用 `cargo xtask lean`，按 `modules.formal.ckLayout.theorems` 给出的顺序核对所有公理输出。即使传入其他公式证据包，也只使用固定 Git 版本中的 CK 源码。常规 50 条公式证据的条数不变。该审核不保证浮点控制字段解码、Rust 执行或姿态误差。
 
 ### 工具链与输入
 
@@ -96,7 +100,7 @@ Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cb
 
 ## 待完成的盘点
 
-Rust 语法检查覆盖扁平公式模块中的顶层公开自由函数。排除注册表构造器后，48 个入口已登记。任何未绑定的公开公式都会导致检查失败。集合变化必须复核。宏、私有函数、方法和其他 crate 尚需单独分析。
+Rust 语法检查覆盖扁平公式模块中的顶层公开自由函数。排除注册表构造器后，50 个入口已登记。任何未绑定的公开公式都会导致检查失败。集合变化必须复核。宏、私有函数、方法和其他 crate 尚需单独分析。
 
 | 待核查模块 | 现有命题外的证明义务 |
 |---|---|

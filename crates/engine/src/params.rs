@@ -982,6 +982,10 @@ pub struct ObjectAtTime {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RelativeState {
+    /// Include satellite-primary RIC and NTC projections and numerical rotating rates. One point gives no sampled rates.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    orbital_frames: Option<IgnoredAny>,
     /// Observer name, Earth-owned.
     #[schemars(with = "String")]
     from: Option<IgnoredAny>,

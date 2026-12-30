@@ -566,9 +566,51 @@ fn cio_rotation_matches_earth_attitude_cookbook() {
     assert!(cio_rotation(2., ut1, xys, pm).is_none());
 }
 
+/// Rows map vectors in the primary's geocentric inertial frame to RIC and NTC.
+/// These are instantaneous projections. They do not include a transport rate.
+pub fn orbital_axes(position_km: [f64; 3], velocity_km_s: [f64; 3]) -> Option<(Matrix3, Matrix3, f64)> {
+    let result = (|| {
+        // The common nadir basis is (in-track, -cross-track, -radial).
+        let [i, minus_c, minus_r] = super::sensor::nadir_axes(position_km, velocity_km_s)?;
+        let r = minus_r.map(|x| -x);
+        let c = minus_c.map(|x| -x);
+        let [vx, vy, vz] = velocity_km_s;
+        let speed = vx.hypot(vy).hypot(vz);
+        let v = Vec3::new(vx / speed, vy / speed, vz / speed);
+        let vec = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+        let (vr, vi) = (vec(r).dot(v), vec(i).dot(v));
+        let length = vr.hypot(vi);
+        if !length.is_normal() || vi <= 0. {
+            return None;
+        }
+        let (u, w) = (vr / length, vi / length);
+        let array = |p: Vec3| [p.x, p.y, p.z];
+        let n = array(vec(r) * w - vec(i) * u);
+        let t = array(vec(r) * u + vec(i) * w);
+        Some(([r, i, c], [n, t, c], speed))
+    })();
+    stkcraft_trace::function_result("mathlib::frames::orbital_axes", || {
+        json!({
+            "input":{"position_km":position_km,"velocity_km_s":velocity_km_s,"frame":"geocentric_inertial","source":"sensor.pointing.nadir","time_scale":"TAI"},
+            "output":result.map(|(r,t,s)|json!({"ric":r,"ntc":t,"speed_km_s":s})),"error":result.is_none().then_some("undefined_orbital_frame")
+        })
+    });
+    result
+}
+
 /// Frame entries (public).
 pub fn specs() -> Vec<FormulaSpec> {
     let entries = vec![
+        public_spec(
+            "frames.rotation.orbital", "RIC and NTC orbital axes",Domain::Frames,
+            r"C=\widehat{r\times v},\,I=C\times R,\,T=\hat v,\,N=T\times C",
+            Source::new(SourceKind::Derived,"STK Help, Relative Motion, primary ephemeris and orbital frame definitions. In-plane orthogonal change of basis.")
+                .with_url("https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm"),
+            &["R","I","C","N","T","r","v"],&[("primaryPosition","km"),("primaryVelocity","km/s")],
+            &[("inertialToRic","matrix"),("inertialToNtc","matrix"),("primarySpeed","km/s")],
+            "formulas::frames","orbital_axes",&["crate:stkcraft-frames","command:object.relative"],"frames.rotation.orbital.property",
+        ).with_assumptions(["One Earth-centered inertial frame at one TAI epoch. Normal magnitudes and the sensor.pointing.nadir angular domain.",
+            "Positive transverse speed. Projected inertial velocity differences omit rotation of these axes."]),
         public_spec(
             "frames.rotation.perifocal","Perifocal to reference axes",Domain::Frames,
             r"Q=R_z(\Omega)R_x(i)R_z(\omega)",
@@ -761,6 +803,30 @@ pub fn specs() -> Vec<FormulaSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orbital_axes_resolve_signed_inclinations_and_flight_path() {
+        for sign in [-1., 1.] {
+            let (ric, ntc, speed) = orbital_axes([8., 0., 0.], [3., 4. * sign, 0.]).unwrap();
+            assert_eq!(ric, [[1., 0., 0.], [0., sign, 0.], [0., 0., sign]]);
+            assert_eq!(speed, 5.);
+            assert_eq!(ntc, [[0.8, -0.6 * sign, 0.], [0.6, 0.8 * sign, 0.], [0., 0., sign]]);
+        }
+        for v in [[0.; 3], [1., 0., 0.], [1., f64::EPSILON, 0.], [0., f64::INFINITY, 0.]] {
+            assert!(orbital_axes([1., 0., 0.], v).is_none());
+        }
+        for (p, v) in [([1., 2., -3.], [-3., 4., 1.]), ([1., 1., 1.], [1., 1., 1. + 1e-9])] {
+            let (ric, ntc, _) = orbital_axes(p, v).unwrap();
+            assert_eq!(ric[2], ntc[2]);
+            for m in [ric, ntc] {
+                let [a, b, c] = m.map(|[x, y, z]| Vec3::new(x, y, z));
+                assert!((a.cross(b) - c).norm() < 64. * f64::EPSILON);
+                assert!((a.dot(b)).abs() < 64. * f64::EPSILON);
+                assert!((a.norm() - 1.).abs() < 64. * f64::EPSILON);
+                assert!((b.norm() - 1.).abs() < 64. * f64::EPSILON);
+            }
+        }
+    }
 
     fn close(left: f64, right: f64, tolerance: f64) -> bool {
         (left - right).abs() <= tolerance

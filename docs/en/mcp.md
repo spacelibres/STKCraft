@@ -18,6 +18,18 @@ The vector is target minus observer, both Earth-owned, in icrf (default), gcrf o
 
 Compare the geometric subset of [STK Relative Motion](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm). Relative position is in km and velocity in km/s. Projected range rate in km/s is positive for recession. Right ascension from +X toward +Y and declination from the XY plane are radians. Their rates are rad/s from the supplied velocity. They may differ from finite differences of a propagated track. At either pole, right ascension and both angle rates are null. No light time, refraction, aberration or visibility decision. Unavailable in selected account projects.
 
+### Primary orbital frames
+
+```json
+{"from":"ISS (ZARYA)","to":"GPS BIIR-5","orbitalFrames":true,"timesMinutes":[0,1,3]}
+```
+
+Use an Earth satellite as `from`. Construct the axes from its geocentric position and inertial velocity at each epoch. R points outward, C follows position crossed with velocity, and I follows C crossed with R. T follows velocity and N follows T crossed with C. Zero speed, nearly radial motion or one unresolved state rejects the entire request.
+
+- `orbital.ric` and `orbital.ntc` contain projected `positionKm` and `inertialVelocityDiffKmS` in the axis order listed in `orbitalFrames`. Signed `timeDifferenceS` divides in-track displacement by the primary inertial speed.
+- `orbital.sampledRates` uses actual TAI intervals in seconds. Interior points use a nonuniform quadratic derivative, endpoints use the adjacent secant and one point returns null. The `ricKmS` and `ntcKmS` fields differentiate moving coordinates. The norm of the first gives `speedRelativeToRicKmS`.
+- `sampledRates.rangeRateKmS` differences the range. The `rangeRateDotKmS2` field differences the outer projected `rangeRateKmS`. These numerical rates depend on sample spacing and the input model. Analytic rotating velocities are unavailable.
+
 ## object.elements
 
 See the [STK Classical Elements data provider](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm). Bind `BODY399_GM` with a known source, digest and scale using `kernel.bind_gm` in the native host before saving. Use `stkcraft-cli mcp --read-only --project <file>` with a trusted local project. Restricted project sessions exclude this command. The tool accepts neither a path nor a GM override.

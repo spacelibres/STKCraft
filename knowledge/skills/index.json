@@ -9,17 +9,17 @@
     {
       "id": "skill.satellite",
       "objectType": "Satellite",
-      "contentHash": "08fde5b8cca6"
+      "contentHash": "c54c5ca5256d"
     },
     {
       "id": "skill.facility",
       "objectType": "Facility",
-      "contentHash": "aa339adf8311"
+      "contentHash": "7f2415d26fb3"
     },
     {
       "id": "skill.target",
       "objectType": "Target",
-      "contentHash": "6e6c3c4482eb"
+      "contentHash": "558bcc45f4e7"
     },
     {
       "id": "skill.area-target",
@@ -29,7 +29,7 @@
     {
       "id": "skill.sensor",
       "objectType": "Sensor",
-      "contentHash": "9ad25191f57b"
+      "contentHash": "9f1fb8a2e3ac"
     },
     {
       "id": "skill.constellation",

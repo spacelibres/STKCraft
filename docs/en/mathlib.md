@@ -8,7 +8,7 @@ Apache-2.0, reusable and publishable) and the **formal layer `stkcraft-formal`**
 product). `stkcraft-mathlib` registers a subset of the algorithms used in mission analysis as an auditable `FormulaSpec`
 recording the algorithm's source, assumptions, units, implementation path, test vectors and use sites; core
 identities additionally get a `lean` proof reference and a `proofStatus` from the formal layer. V0.1.0 mathlib is
-**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 48 formulas are currently
+**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 50 formulas are currently
 implemented and marked `public`; the catalogue blocks are generated from the registry, and every accuracy and
 performance number remains `target` or `estimated` — none is `measured`.
 
@@ -89,7 +89,7 @@ Hence three hard rules:
 | Formal layer (Lean 4/mathlib4) | M17 60–100 agent-hours; 10–15 core identities | estimated |
 | Public formulas | Numerical methods, time, coordinates and reference frames, orbital mechanics, access geometry, sensor geometry and statistics, seven domains each registered and tested; counts follow the M13 plan | target |
 | Rule formulas (planned) | Cover later-version formulas such as FOM; spec registered only, not claimed usable | target |
-| Current implementation | 48 formulas are `public` (pure Rust implementations); 48 scoped Lean theorems checked, full algorithm proofs open | measured |
+| Current implementation | 50 formulas are `public` (pure Rust implementations); 50 scoped Lean theorems checked, full algorithm proofs open | measured |
 
 ## Repository layout and artefacts
 
@@ -145,7 +145,7 @@ fields may only be optional, and breaking changes raise `schemaVersion` and ship
 
 ### Formal proof fields
 
-The 48 registered formulas each cite a scoped theorem. `proofStatus` remains `unproved` for every complete algorithm. All top-level public free functions in the formula modules have bindings, excluding catalog builders. The full-project denominator is unknown. Test category alone supplies no numerical tolerance. See [formal methods](formal-methods.md) for the proof commands, trusted inputs and AI evidence.
+The 50 registered formulas each cite a scoped theorem. `proofStatus` remains `unproved` for every complete algorithm. All top-level public free functions in the formula modules have bindings, excluding catalog builders. The full-project denominator is unknown. Test category alone supplies no numerical tolerance. See [formal methods](formal-methods.md) for the proof commands, trusted inputs and AI evidence.
 
 ### Full example (`astro.sgp4.initl`)
 
@@ -175,7 +175,7 @@ how to fill the fields, and `status` becomes `public` once V0.1.0 implements it 
 
 ## Formula catalogue (by domain)
 
-The catalogue blocks below fix the format and acceptance basis; **all 48 entries are currently `public`**;
+The catalogue blocks below fix the format and acceptance basis; **all 50 entries are currently `public`**;
 implementations and tests are in `crates/mathlib/src/formulas/`, and sources and test vectors are in the registry.
 The blocks are generated from the registry; hand-written text only explains grouping and selection rationale.
 
@@ -189,6 +189,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
+| num.difference.sampled | Sampled rate on an unequal grid | Quadratic Lagrange interpolation differentiated at zero with nodes -l,0,r. Forward and backward boundary secants as in STK Relative Motion, Range Rate Numerical. https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm | crate:stkcraft-frames, command:object.relative | public | scoped: Stkcraft.sampled_secants / algorithm: unproved |
 | num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | public | scoped: Stkcraft.rk4_linear / algorithm: unproved |
 | num.interp.cubic | Two-node cubic Hermite interpolation | Burden and Faires 2011, Numerical Analysis (9th ed.), section 3.4 | Rust API: num::hermite | public | scoped: Stkcraft.cubic_reproduction / algorithm: unproved |
 | num.interp.hermite | Hermite interpolation through values and first derivatives (divided differences on doubled nodes) | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4 | crate:stkcraft-ephem, crate:stkcraft-formats, command:kernel.state | public | scoped: Stkcraft.hermite_endpoints / algorithm: unproved |
@@ -226,6 +227,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 | frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | public | scoped: Stkcraft.passive_length / algorithm: unproved |
 | frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | public | scoped: Stkcraft.hamilton_associative / algorithm: unproved |
 | frames.rotation.enu | Local east, north and up basis | IOGP Guidance Note 7-2, EPSG method 9836, geocentric to topocentric conversion https://epsg.io/9836-method | crate:stkcraft-frames, crate:stkcraft-ephem | public | scoped: Stkcraft.local_enu / algorithm: unproved |
+| frames.rotation.orbital | RIC and NTC orbital axes | STK Help, Relative Motion, primary ephemeris and orbital frame definitions. In-plane orthogonal change of basis. https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm | crate:stkcraft-frames, command:object.relative | public | scoped: Stkcraft.orbital_ntc / algorithm: unproved |
 | frames.rotation.perifocal | Perifocal to reference axes | Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2, perifocal rotation | formulas::orbit::elements_to_state, crate:stkcraft-frames | public | scoped: Stkcraft.perifocal_norm / algorithm: unproved |
 | frames.rotation.quaternion | Rotation matrix to a scalar-first unit quaternion | NAIF SPICE M2Q, Particulars, matrix and quaternion relationship https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/m2q_c.html | crate:stkcraft-frames, crate:stkcraft-ephem | public | scoped: Stkcraft.rotation_quaternion / algorithm: unproved |
 | frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | public | scoped: Stkcraft.equinox_inverse / algorithm: unproved |

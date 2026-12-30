@@ -152,6 +152,14 @@ pub fn test_contract(id: &str) -> Option<(&'static str, &'static str)> {
         "frames.geodetic.wgs84" => {
             Some(("geodetic_round_trip_and_known_points", "Round trip within 1e-12 rad in latitude and longitude and 1e-6 km in height"))
         }
+        "frames.rotation.orbital" => Some((
+            "orbital_axes_resolve_signed_inclinations_and_flight_path",
+            "Signed principal axes and 3-4-5 speed, with handedness and orthogonality residuals below 64 binary64 epsilons for the tested inclinations",
+        )),
+        "num.difference.sampled" => Some((
+            "sampled_rates_recover_unequal_step_quadratics",
+            "Exact central slope and both endpoint secants on the specified dyadic quadratic, reject invalid neighbors and overflow",
+        )),
         "frames.rotation.enu" => Some(("enu_basis_known_directions", "Absolute direction component error <= 1e-15 for specified local axes")),
         "frames.rotation.quaternion" => Some((
             "rotation_quaternion_axes_and_rejection",

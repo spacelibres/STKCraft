@@ -107,7 +107,7 @@ pub fn registry() -> Result<Registry, SpecError> {
 /// Constant catalog size. The traced catalog builder and the catalog
 /// tests check the runtime entry count without I/O in this const function.
 pub const fn catalog_len() -> usize {
-    48
+    50
 }
 
 /// Domains that must be present in the public catalog.
