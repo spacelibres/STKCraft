@@ -7,14 +7,20 @@ use stkcraft_compute_api::Snapshot;
 
 mod difference;
 mod duration;
+#[cfg(not(target_arch = "wasm32"))]
 mod extrema;
 mod grouping;
 mod ordinal;
+// The archived tests reopen OEM and IERS files with the native engine.
+// Keep the browser's own tests buildable without that dependency.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod replay;
 mod schedule;
 mod workspace;
 
 /// Jobs lock the pair toggle. All other controls, clips and labels must
 /// still match the accepted board byte for byte while recovering.
+#[cfg(not(target_arch = "wasm32"))]
 fn locked_board(board: &str) -> String {
     let enabled = r#"aria-keyshortcuts="D" >"#;
     assert_eq!(board.matches(enabled).count(), 1);
@@ -62,6 +68,7 @@ fn europe_preview_exposes_both_matm_filters_before_calculation() {
     assert!(!bad.contains("最低仰角") && bad.contains("筛选条件不可用"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2at ISS OEM, ILRS and IERS A timeline exports"]
 fn pinned_reports_follow_source_identity_and_reject_altered_times() {
@@ -72,7 +79,7 @@ fn pinned_reports_follow_source_identity_and_reject_altered_times() {
     ] {
         let raw = std::fs::read(root.join(file)).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&raw)), hash);
-        let data: Value = serde_json::from_slice(&raw).unwrap();
+        let (data, _) = replay::solve(&raw);
         let r = &data["intervalReport"];
         let ctx = &data["tracks"][0]["stateContext"];
         let scene = json!({"epochTai":r["epochTai"],"startMinutes":r["startMinutes"],"stopMinutes":r["stopMinutes"],"eop":ctx["dailyEop"]});
@@ -175,7 +182,16 @@ fn pinned_reports_follow_source_identity_and_reject_altered_times() {
                 wrong["intervalReport"]["coincidence"][key] = r["all"][key].clone();
             }
             assert!(parse(&wrong).is_none(), "accepted the intersection as the two-object result");
-            assert_ne!(r["sources"][2]["contextSha256"], data["tracks"][2]["stateContext"]["access"]["contextSha256"]);
+            // A new proof digest can change the ordering of the two MATM
+            // sources. Exercise both orders, including the non-positional one.
+            assert_ne!(r["sources"][2]["contextSha256"], r["sources"][3]["contextSha256"]);
+            let mut swapped = data.clone();
+            swapped["intervalReport"]["sources"].as_array_mut().unwrap().swap(2, 3);
+            assert!(parse(&swapped).is_some());
+            for i in [2, 3] {
+                swapped["intervalReport"]["sources"][i]["totalNs"] = r["sources"][i]["totalNs"].clone();
+            }
+            assert!(parse(&swapped).is_none(), "accepted a total belonging to the other MATM filter");
         }
         let mut reordered = data.clone();
         reordered["intervalReport"]["sources"].as_array_mut().unwrap().reverse();
@@ -216,6 +232,7 @@ fn pinned_reports_follow_source_identity_and_reject_altered_times() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires the P2aw 818..819 minute and first-hour ISS captures"]
 fn partial_clip_full_clip_and_empty_sources_follow_the_selected_window() {
@@ -227,7 +244,7 @@ fn partial_clip_full_clip_and_empty_sources_follow_the_selected_window() {
     ] {
         let raw = std::fs::read(root.join(file)).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&raw)), digest);
-        let data: Value = serde_json::from_slice(&raw).unwrap();
+        let (data, _) = replay::solve(&raw);
         let r = &data["intervalReport"];
         let ctx = &data["tracks"][0]["stateContext"];
         let scene = json!({"epochTai":r["epochTai"],"startMinutes":r["startMinutes"],"stopMinutes":r["stopMinutes"],"eop":ctx["dailyEop"]});
@@ -283,21 +300,14 @@ fn partial_clip_full_clip_and_empty_sources_follow_the_selected_window() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2ay Rust and read-only MCP exports with includeTransitions"]
 fn transitions_match_each_adjacent_span_and_reject_unbound_changes() {
     use std::collections::{BTreeMap, BTreeSet};
-    let root = std::path::PathBuf::from(std::env::var_os("STKCRAFT_P2AY_DIR").unwrap());
-    for (tag, digest, n) in [
-        ("clip", "f23b60eb14991b86b7cf5c545961eb19d750acded4884b8b3f4004e41c5faa18", 3),
-        ("first", "7a89c842dfb64ca1696d1da9f6ea6466277c0392e1fa9eb591421f1168b6e461", 2),
-        ("europe", "715bbfd1b712caefa66d0504900d2eded2df0850e324bd60c8e382cf175f5813", 54),
-        ("cio", "7f08a9c7ab4548cf5d98a91bdf4cd10e0336aabd548ae8ffe4ff277be42a5c08", 38),
-        ("plain", "86a0b6274d854296b9d92bf4ad3651e05024a9f3e3ab2bc369216ae970523af1", 3),
-    ] {
-        let raw = std::fs::read(root.join(format!("{tag}.json"))).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&raw)), digest);
-        let data: Value = serde_json::from_slice(&raw).unwrap();
+    for (tag, n) in [("clip", 3), ("first", 2), ("europe", 54), ("cio", 38), ("plain", 3)] {
+        let (data, raw) = replay::base(tag);
+        let digest = format!("{:x}", Sha256::digest(&raw));
         let r = &data["intervalReport"];
         let (mut page, mut request) = duration::setup(tag, &data);
         let minimum = (tag != "plain").then_some(2);
@@ -326,7 +336,7 @@ fn transitions_match_each_adjacent_span_and_reject_unbound_changes() {
         filtered_request.params["maximumDurationNs"] = json!("0");
         let mut filtered = data.clone();
         let zero = stkcraft_compute_api::timeline::durations::DurationFilter::new(None, Some(0)).unwrap();
-        filtered["intervalReport"]["durationSelection"] = stkcraft_compute_api::timeline::durations::selected_durations(&raw, digest, zero).unwrap();
+        filtered["intervalReport"]["durationSelection"] = stkcraft_compute_api::timeline::durations::selected_durations(&raw, &digest, zero).unwrap();
         assert!(page.publish(&request, filtered.clone(), None, true).is_err());
         assert!(page.publish(&filtered_request, data.clone(), None, true).is_err());
         page.publish(&filtered_request, filtered.clone(), Some(1), false).unwrap();
@@ -439,6 +449,7 @@ fn old_archive_requires_recomputation() {
     assert!(Timeline::parse(&data, &data["view"], &scene, &snapshot, Some(2)).is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2at real ISS / ILRS / IERS 24 h timeline.compute response"]
 fn archived_timeline_roundtrip_and_corruption_guards() {
@@ -446,7 +457,8 @@ fn archived_timeline_roundtrip_and_corruption_guards() {
     let raw = std::fs::read(root.join("timeline.compute.json")).unwrap();
     let digest = format!("{:x}", Sha256::digest(&raw));
     assert_eq!(digest, "a51b51ee6f2d0066f1c68ac065c8547d118a480d52a5721f1cecd47064beeedf");
-    let data: Value = serde_json::from_slice(&raw).unwrap();
+    let (data, raw) = replay::solve(&raw);
+    let digest = format!("{:x}", Sha256::digest(&raw));
     assert_eq!(serde_json::to_vec(&data).unwrap(), raw);
     let saved = &data["view"];
     let r = &data["intervalReport"];

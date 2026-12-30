@@ -1,9 +1,9 @@
 use super::*;
-use stkcraft_compute_api::{
-    Request,
-    timeline::durations::{DurationFilter, parse_duration_seconds},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use stkcraft_compute_api::Request;
+use stkcraft_compute_api::timeline::durations::{DurationFilter, parse_duration_seconds};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn setup(tag: &str, data: &Value) -> (View, Request) {
     let r = &data["intervalReport"];
     let ctx = &data["tracks"][0]["stateContext"];
@@ -49,6 +49,7 @@ fn seconds_round_trip_extremes_and_reject_untrusted_drafts() {
     assert!(parse_duration_seconds(&v.duration.draft[0]).is_err());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn widths(data: &Value) -> Vec<Vec<u128>> {
     // Source estimates are absolute split TAI timestamps. Recompute widths
     // directly, without the display's minutes or the reported duration.
@@ -82,6 +83,7 @@ fn widths(data: &Value) -> Vec<Vec<u128>> {
     rows
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn apply(v: &mut View, lo: Option<u128>, hi: Option<u128>) {
     let text = |n: Option<u128>| n.map(|n| format!("{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)).unwrap_or_default();
     assert!(v.duration_action("duration"));
@@ -91,6 +93,7 @@ fn apply(v: &mut View, lo: Option<u128>, hi: Option<u128>) {
     assert!(!v.duration.open);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn verify(tag: &str, v: &mut View, request: &Request, data: &Value, raw: &[u8]) {
     v.publish(request, data.clone(), Some(1), false).unwrap();
     let rows = widths(data);
@@ -194,6 +197,7 @@ pub(super) fn verify(tag: &str, v: &mut View, request: &Request, data: &Value, r
 
 // The handshake exercises protocol state only. Scientific values come
 // from the independently pinned replies below.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn pending(request: &Request) -> stkcraft_compute_api::remote::Recovery {
     use stkcraft_compute_api::*;
     let hello = Handshake {
@@ -219,6 +223,7 @@ pub(super) fn pending(request: &Request) -> stkcraft_compute_api::remote::Recove
     remote::Recovery::new(&hello, request.clone()).unwrap()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires five original P2bf Rust and MCP duration exports"]
 fn selected_download_and_stale_reply_guards() {
@@ -232,7 +237,7 @@ fn selected_download_and_stale_reply_guards() {
     ] {
         let bytes = std::fs::read(root.join(format!("selected-{tag}.json"))).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&bytes)), pin);
-        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let (data, bytes) = replay::solve(&bytes);
         let (mut v, mut request) = setup(tag, &data);
         for key in ["minimumDurationNs", "maximumDurationNs"] {
             request.params[key] = json!(width.to_string());
@@ -283,7 +288,7 @@ fn selected_download_and_stale_reply_guards() {
         assert!(!v.cancel);
         assert_eq!(v.board(), locked_board(&previous));
         assert_eq!(v.bytes, bytes);
-        assert_eq!(v.digest, pin);
+        assert_eq!(v.digest, format!("{:x}", Sha256::digest(&bytes)));
         v.publish(&newer, data, None, true).unwrap();
         assert_eq!(v.board(), locked_board(&before));
         assert_eq!(v.bytes, bytes);
@@ -291,6 +296,7 @@ fn selected_download_and_stale_reply_guards() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn debug_contract(v: &mut View) {
     use std::sync::{Arc, Mutex};
     #[derive(Default)]

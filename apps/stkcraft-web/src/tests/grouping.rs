@@ -1,14 +1,16 @@
 //! P2bm Rust and read-only MCP exports. Check the bytes independently
 //! of the reply's own context digest before using any of the intervals.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires the P2bm Europe archive"]
 fn equal_gap_reply_retains_members_and_download() {
     let bytes = std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2BM_DIR").unwrap()).join("europe-0.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "b2f6af5d4ad5f4d0bb741a0b4b9646bf97a57a98c3f750ff83679e339c004abd");
-    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (data, bytes) = replay::solve(&bytes);
     let (mut view, mut req) = duration::setup("europe", &data);
     req.params["keepGapsAtLeastNs"] = json!("5143532409668");
     view.publish(&req, data, None, true).unwrap();
@@ -54,6 +56,7 @@ fn gap_requests_require_exact_schema_and_canonical_values() {
     assert!(page.compute_params(&schema(), None).unwrap().get("keepGapsAtLeastNs").is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn inspect(view: &mut View, index: &Value) -> [usize; 5] {
     use crate::timeline::Kind;
     let mut totals = [0; 5];
@@ -134,6 +137,7 @@ fn inspect(view: &mut View, index: &Value) -> [usize; 5] {
     totals
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires all P2bm Rust and read-only MCP responses"]
 fn all_web_groups_match_the_native_replay_archive() {
@@ -153,7 +157,7 @@ fn all_web_groups_match_the_native_replay_archive() {
     assert_eq!(format!("{:x}", hash.finalize()), "5c246570614b1c0e84e75b5ac678816218f7bb7ecad3aacbeb24ba6412ff4519");
     let mut totals = [0; 5];
     for (tag, i, name, bytes) in cases {
-        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let (data, bytes) = replay::solve(&bytes);
         let index = &data["intervalReport"]["gapGrouping"];
         let (mut view, mut req) = duration::setup(tag, &data);
         let t = 5_143_532_409_668u128;
@@ -188,8 +192,7 @@ fn all_web_groups_match_the_native_replay_archive() {
             "cio-2" => "cio",
             _ => tag,
         };
-        let full = std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2AY_DIR").unwrap()).join(format!("{full_tag}.json"))).unwrap();
-        let base: Value = serde_json::from_slice(&full).unwrap();
+        let (base, full) = replay::base(full_tag);
         let mut parent = data.clone();
         for field in ["durationSelection", "ordinalSelection", "gapGrouping"] {
             parent["intervalReport"].as_object_mut().unwrap().remove(field);
@@ -235,6 +238,7 @@ fn all_web_groups_match_the_native_replay_archive() {
     println!("TOTAL {totals:?}");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2bm CIO grouped responses and IERS-derived window evidence"]
 fn stale_group_or_rehashed_member_never_replaces_the_checked_job() {
@@ -254,7 +258,7 @@ fn stale_group_or_rehashed_member_never_replaces_the_checked_job() {
     let root = PathBuf::from(std::env::var_os("STKCRAFT_P2BM_DIR").unwrap());
     let bytes = std::fs::read(root.join("cio-2-0.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "48c11ffb7aa05d275635fcc9599aee6077fb09b8435f1b9eb197217f454529b2");
-    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (data, bytes) = replay::solve(&bytes);
     let (mut view, mut req) = duration::setup("cio", &data);
     req.params["keepGapsAtLeastNs"] = json!("5143532409668");
     req.params["minimumDurationNs"] = json!("600000000000");
@@ -351,7 +355,7 @@ fn stale_group_or_rehashed_member_never_replaces_the_checked_job() {
     changed.params["keepGapsAtMostNs"] = json!("5143532409668");
     let other = std::fs::read(root.join("cio-2-1.json")).unwrap();
     assert_eq!(format!("{:x}", Sha256::digest(&other)), "5f857ea8e14f56715f308c0b32af73dff67ca21455719c5e4b11f1f06944c0d0");
-    assert!(view.publish(&changed, serde_json::from_slice(&other).unwrap(), None, true).is_err());
+    assert!(view.publish(&changed, replay::solve(&other).0, None, true).is_err());
     assert_eq!(view.download_name(), name);
     assert_eq!(view.bytes, bytes);
     view.publish(&current, data, None, true).unwrap();

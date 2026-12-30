@@ -1,11 +1,14 @@
 //! Replay the pinned, independent Rust/MCP schedules from P2bs.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn archive(name: &str) -> Vec<u8> {
     std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2BS_DIR").unwrap()).join(format!("{name}.json"))).unwrap()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires exact P2ay Europe parent and P2bs response"]
 fn web_local_schedule_is_read_only_and_redacts_drafts() {
@@ -23,9 +26,10 @@ fn web_local_schedule_is_read_only_and_redacts_drafts() {
     }
     let log = std::sync::Arc::new(Audit::default());
     let _scope = stkcraft_trace::install(log.clone());
-    let raw = std::fs::read(PathBuf::from(std::env::var_os("STKCRAFT_P2AY_DIR").unwrap()).join("europe.json")).unwrap();
-    let parent: Value = serde_json::from_slice(&raw).unwrap();
-    let mut expected: Value = serde_json::from_slice(&archive("europe-1-1")).unwrap();
+    let (parent, raw) = replay::base("europe");
+    let reference = archive("europe-1-1");
+    assert_eq!(format!("{:x}", Sha256::digest(&reference)), "c8bfa6e9223b6c001078956cf57a0b0f9b22698fafaaeb758ce9c7aab9f4d35c");
+    let (mut expected, _) = replay::solve(&reference);
     let index = expected["intervalReport"].as_object_mut().unwrap().remove("fixedTimeOffset").unwrap();
     assert!(expected == parent);
     let (mut v, req) = duration::setup("europe", &parent);
@@ -111,6 +115,7 @@ fn no_schedule_or_unbound_selector_without_evidence() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires 95 pinned P2bs ISS archives"]
 fn web_schedule_matrix_matches_all_original_and_retained_edges() {
@@ -130,7 +135,9 @@ fn web_schedule_matrix_matches_all_original_and_retained_edges() {
     assert_eq!(format!("{:x}", hash.finalize()), "0c554e5f150c81f8be67d00684c316dca26b9a7ef25f84a047f153b915ef4995");
     let mut totals = [0usize; 5];
     for (tag, source, bytes) in cases {
-        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let archive: Value = serde_json::from_slice(&bytes).unwrap();
+        let (data, bytes) = replay::solve(&bytes);
+        let source = replay::source(&archive, &data, source);
         let report = &data["intervalReport"];
         let index = &report["fixedTimeOffset"];
         let rows = index["rows"].as_array().unwrap();
@@ -204,12 +211,13 @@ fn web_schedule_matrix_matches_all_original_and_retained_edges() {
     assert_eq!(totals, [95, 20, 260, 104, 156]);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires P2bs combined ISS response"]
 fn web_schedule_accepts_only_the_exact_combined_request() {
     let bytes = archive("joined");
     assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "b337820608c96fb3b6a3ad516e00bc4d97340be9b80009bd4403367845a41a37");
-    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let (data, bytes) = replay::solve(&bytes);
     let (mut v, mut r) = duration::setup("europe", &data);
     let args = &mut r.params;
     args["leftSource"] = json!(1);
