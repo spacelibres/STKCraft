@@ -17,13 +17,17 @@
 
 [![星座属性浮窗中选中两座地面站，左侧场景树和中间地球轨道仍可见](docs/screenshots/zh-constellation.png)](docs/screenshots/zh-constellation.png)
 
+**多跳链路** 固定带视线约束的有向轨道，在时间轴视图编辑器中输入名称，点击“将轨道存为链路”，再点击“计算链路”。下方蓝色 Relay 轨显示 Goldstone 经至少一条完整路径到达 Madrid 的时段。同一中继的前后两段必须同时可用。
+
+[![地球下方的四条连接轨道和蓝色 Relay 汇总轨，右上方为有向连接属性](docs/screenshots/zh-chain.png)](docs/screenshots/zh-chain.png)
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |
 | **可见性分析** | **轨道报告** |
 | [![Goldstone 至 ISS 的约束条件、窗口起止时刻和持续时间](docs/screenshots/zh-access.png)](docs/screenshots/zh-access.png) | [![ISS 轨道报告预览，按 TAI 分钟列出 ICRF 坐标，单位为千米](docs/screenshots/zh-orbit-report.png)](docs/screenshots/zh-orbit-report.png) |
 
-点击任一截图查看原图。以上画面来自桌面端内置演示场景，使用历史轨道根数。星座图保留了默认零地球定向参数的警告，其他截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
+点击任一截图查看原图。以上画面来自桌面端内置演示场景，使用历史轨道根数。星座和链路图保留了默认零地球定向参数的警告，其他截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
 
 ### 工程与版本
 

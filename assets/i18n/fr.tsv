@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>French translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Lire
+	Chain	Chaîne
+	Chains	Chaînes
+	Save chain	Enregistrer la chaîne
+	Update chain	Mettre à jour la chaîne
+	Compute chain	Calculer la chaîne
 	Constellation	Constellation
 	Constellations	Constellations
 	Members	Membres

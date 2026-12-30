@@ -1147,6 +1147,30 @@ impl Engine {
                     params: Some(params::spec::<params::SensorCreate>()),
                 },
                 CommandSpec {
+                    id: "object.create.chain",
+                    label: "Create Chain",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_create_chain,
+                    params: Some(params::spec::<params::ChainEdit>()),
+                },
+                CommandSpec {
+                    id: "chain.set",
+                    label: "Set Chain Connections",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_set_chain,
+                    params: Some(params::spec::<params::ChainEdit>()),
+                },
+                CommandSpec {
+                    id: "chain.access",
+                    label: "Compute Chain Access",
+                    menu: "Access",
+                    effect: Effect::ReadOnly,
+                    run: cmd_chain_access,
+                    params: Some(params::spec::<params::ChainAccess>()),
+                },
+                CommandSpec {
                     id: "object.create.constellation",
                     label: "Create Constellation",
                     menu: "Object",
@@ -2009,7 +2033,7 @@ impl Engine {
 }
 
 fn is_history_mutation(id: &str) -> bool {
-    matches!(
+    let mutation = matches!(
         id,
         "satellite.set"
             | "scenario.set"
@@ -2017,6 +2041,8 @@ fn is_history_mutation(id: &str) -> bool {
             | "object.create.facility"
             | "object.create.target"
             | "object.create.sensor"
+            | "object.create.chain"
+            | "chain.set"
             | "object.create.constellation"
             | "constellation.set"
             | "object.rename"
@@ -2035,7 +2061,12 @@ fn is_history_mutation(id: &str) -> bool {
             | "access.settings"
             | "kernel.bind_gm"
             | "object.import.oem"
-    )
+    );
+    stkcraft_trace::function_result(
+        "engine::is_history_mutation",
+        || json!({"input":{"command":mutation.then_some(id),"id_bytes":id.len()},"output":{"mutation":mutation}}),
+    );
+    mutation
 }
 
 fn push_limited(stack: &mut Vec<Scenario>, scenario: Scenario) {
@@ -2481,6 +2512,9 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["height"] = json!(unit.from_km(target.height_km));
             value["elevationMaskDeg"] = json!(target.elevation_mask_deg);
             value["unit"] = json!(unit.symbol());
+        }
+        ObjectRef::Chain(chain) => {
+            value["definition"] = json!(chain.definition);
         }
         ObjectRef::Constellation(group) => {
             value["memberIds"] = json!(group.member_ids);
@@ -3065,6 +3099,7 @@ impl Engine {
                 ObjectRef::Facility(_) => "facility",
                 ObjectRef::Target(_) => "target",
                 ObjectRef::Sensor(_) => "sensor",
+                ObjectRef::Chain(_) => "chain",
                 ObjectRef::Constellation(_) => "constellation",
             });
             let input = json!({"object_kind": kind, "minutes": minutes, "time_scale": "TAI"});

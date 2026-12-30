@@ -47,7 +47,13 @@ fn every_command_is_described_with_a_closed_object_schema() {
     let engine = Engine::new();
     let undescribed: Vec<&str> = engine.commands().iter().filter(|spec| spec.params.is_none()).map(|spec| spec.id).collect();
     assert!(undescribed.is_empty(), "{undescribed:?}");
-    assert_eq!(engine.commands().len(), 74);
+    assert_eq!(engine.commands().len(), 77);
+    for id in ["object.create.chain", "chain.set"] {
+        let schema = engine.param_schema(id).unwrap();
+        assert_eq!(params::required_keys(&schema), ["name", "definition"]);
+        assert_eq!(schema["properties"]["definition"]["properties"]["connections"]["maxItems"], 8);
+    }
+    assert_eq!(params::required_keys(&engine.param_schema("chain.access").unwrap()), ["name"]);
     assert_eq!(params::required_keys(&engine.param_schema("object.create.constellation").unwrap()), ["name", "memberIds"]);
     assert_eq!(params::required_keys(&engine.param_schema("constellation.access").unwrap()), ["name", "anchorId", "role", "restriction"]);
     let schema = engine.param_schema("kernel.pointing").unwrap();
@@ -587,6 +593,32 @@ fn object_accessors_trace_each_result_without_display_names() {
             repeated.iter().filter(|v| v["function"] == format!("scenario::ObjectRef::{key}")).count(),
             stkcraft_trace::MAX_RECORDS_PER_FUNCTION as usize
         );
+    }
+}
+
+#[test]
+fn chain_traces_distinguish_failures_without_names() {
+    let mut e = sample();
+    let s = e.require_scenario().unwrap();
+    let (a, b) = (s.object(ISS).unwrap().id(), s.object(GPS).unwrap().id());
+    let name = "PrivateRelay";
+    let edit = json!({"name":name,"definition":{"startId":a,"endId":b,"connections":[{"fromId":a,"toId":b,"filters":{"los":true}}]}});
+    let (_, log) = traced(|| {
+        e.execute("object.create.chain", &edit).unwrap();
+        assert!(e.execute("object.create.chain", &edit).is_err());
+        e.execute("chain.set", &edit).unwrap();
+        assert!(e.execute("chain.set", &json!({"name":name,"definition":null})).is_err());
+        e.execute("chain.access", &json!({"name":name})).unwrap();
+        assert!(e.execute("chain.access", &json!({"name":name,"includeTransitions":0})).is_err());
+    });
+    let history: Vec<_> = log.iter().filter(|row| row["function"] == "engine::is_history_mutation").collect();
+    assert!(history.iter().any(|row| row["input"]["command"] == "chain.set" && row["output"]["mutation"] == true));
+    assert!(history.iter().any(|row| row["input"]["command"].is_null() && row["output"]["mutation"] == false));
+    for id in ["engine::cmd_create_chain", "engine::cmd_set_chain", "engine::cmd_chain_access"] {
+        let events = log.iter().filter(|e| e["function"] == id).collect::<Vec<_>>();
+        assert!(events.iter().any(|e| e["error"].is_null()), "{id}");
+        assert!(events.iter().any(|e| e["error"].is_string()), "{id}");
+        assert!(!serde_json::to_string(&events).unwrap().contains(name));
     }
 }
 

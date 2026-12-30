@@ -144,7 +144,7 @@ fn scientific_skills_match_executable_methods_and_units() {
     for kind in objects.iter().map(|o| o.object_type.as_str()) {
         let card = engine.execute("knowledge.skill", &json!({"id":kind,"includeSchemas":true})).unwrap();
         let methods = card["commands"].as_array().unwrap();
-        let active = editable.contains(&kind) || matches!(kind, "Access" | "Scenario" | "Constellation");
+        let active = editable.contains(&kind) || matches!(kind, "Access" | "Scenario" | "Constellation" | "Chain");
         assert_eq!(card["status"] == "available", active, "{kind}");
         assert_eq!(!methods.is_empty(), active, "{kind}");
         let has = |id: &str| methods.iter().any(|m| m["id"] == id);
@@ -152,7 +152,10 @@ fn scientific_skills_match_executable_methods_and_units() {
             assert!(!has(unrelated), "{kind} incorrectly advertises {unrelated}");
         }
         for id in ["object.rename", "object.remove", "object.delete", "object.info"] {
-            assert_eq!(has(id), editable.contains(&kind) || kind == "Constellation", "{kind} {id}");
+            assert_eq!(has(id), editable.contains(&kind) || matches!(kind, "Constellation" | "Chain"), "{kind} {id}");
+        }
+        for id in ["object.create.chain", "chain.set", "chain.access"] {
+            assert_eq!(has(id), kind == "Chain", "{kind} {id}");
         }
         for id in ["object.create.constellation", "constellation.set", "constellation.access"] {
             assert_eq!(has(id), kind == "Constellation", "{kind} {id}");

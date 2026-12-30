@@ -111,6 +111,21 @@ pub(super) fn tracks(
     let schedule = layers.schedule.applied.as_deref().filter(|_| !layers.solo);
     let after_sources = rows.len();
     let schedule_rows = usize::from(schedule.is_some());
+    let chain_index = layers.chain.as_ref().map(|(name, series)| {
+        let i = rows.len();
+        rows.push(Row {
+            pin: None,
+            name: format!("{} · {name}", lang.t("Chain")),
+            filters: Default::default(),
+            view: duration::Projection::new(None, &series.windows, &series.spans),
+            spans: &series.spans,
+            constraints: &[],
+            derived: None,
+            visible: !layers.solo,
+            color: t.interval,
+        });
+        i
+    });
     if let Some(report) = &layers.comparison {
         use stkcraft_engine::intervals::Operation as Set;
         let aggregate = [
@@ -375,12 +390,15 @@ pub(super) fn tracks(
     let mut connectors = 0usize;
     let (mut active_clips, mut duration_labels) = (0usize, 0usize);
     for (i, row) in rows.iter().enumerate() {
+        let chain = chain_index == Some(i);
+        let derived = chain || row.derived.is_some();
         let gap = if i >= after_sources { schedule_rows } else { 0 };
         let y = access_base + (i + 1 + gap) as f32 * h;
         let name = &row.name;
         let row_rect = Rect::from_min_max(pos2(rect.left(), y - h * 0.5), pos2(rect.right(), y + h * 0.5));
         let hovered = pos.filter(|p| row_rect.contains(*p));
-        if response.clicked()
+        if !chain
+            && response.clicked()
             && let Some(p) = hovered
         {
             if let Some(kind) = row.derived {
@@ -393,7 +411,9 @@ pub(super) fn tracks(
                 solo = !toggle && p.x < rect.left() + SOLO_END;
             }
         }
-        let focused = if let Some(kind) = row.derived {
+        let focused = if chain {
+            false
+        } else if let Some(kind) = row.derived {
             layers.detail == Some(kind)
         } else {
             layers.detail.is_none() && !layers.detached && row.pin == layers.selected
@@ -408,7 +428,9 @@ pub(super) fn tracks(
             painter.hline(rect.x_range(), if source < dest { row_rect.bottom() } else { row_rect.top() }, Stroke::new(2.0, t.interval));
         }
         painter.hline(rect.x_range(), row_rect.top(), Stroke::new(1.0, tint(0.18)));
-        if row.derived.is_some() && layers.pair.is_some() {
+        if chain {
+            icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Link, t.track_text);
+        } else if row.derived.is_some() && layers.pair.is_some() {
             icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Difference, t.track_text);
         } else if row.derived.is_some() {
             painter.text(pos2(rect.left() + 15.0, y), Align2::CENTER_CENTER, "Σ", FontId::proportional(13.0), t.track_text);
@@ -422,7 +444,7 @@ pub(super) fn tracks(
             painter.rect_filled(badge, 3., if isolated { t.interval_active } else { tint(0.12) });
             icons::paint(&painter, badge.shrink(1.), Icon::Solo, if isolated { t.active_ink } else { t.track_text });
         }
-        let offset = if row.derived.is_some() { 33. } else { 48. };
+        let offset = if derived { 33. } else { 48. };
         painter.rect_filled(Rect::from_center_size(pos2(rect.left() + offset, y), vec2(3.0, h - 10.0)), 1.0, row.color);
         let label = Rect::from_min_max(pos2(rect.left() + offset + 7.0, row_rect.top()), pos2(left - 31.0, row_rect.bottom()));
         // Never round or clip a threshold into a different one. The
@@ -455,7 +477,7 @@ pub(super) fn tracks(
                 }
             }
         }
-        if layers.pair.is_some() && row.derived.is_none() {
+        if layers.pair.is_some() && !derived {
             let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(12.), t.track_text);
             job.wrap = egui::text::TextWrapping::truncate_at_width(label.width().max(0.));
             let text = head.layout_job(job);
@@ -475,7 +497,7 @@ pub(super) fn tracks(
         {
             tip = Some(if let (Some(kind), Some(pair)) = (row.derived, layers.pair.as_ref()) {
                 pair.description(kind, lang)
-            } else if row.derived.is_some() {
+            } else if derived {
                 lang.t("Includes hidden pins").to_owned()
             } else if p.x < rect.left() + EYE_END {
                 lang.t("Toggle track").to_string()
@@ -521,7 +543,7 @@ pub(super) fn tracks(
                 Align2::LEFT_CENTER,
                 lang.t(if row.view.invalid {
                     "Invalid duration range"
-                } else if row.derived.is_some() {
+                } else if derived {
                     "No matching intervals"
                 } else {
                     "No access intervals"
@@ -581,7 +603,7 @@ pub(super) fn tracks(
                 let l = x(bar.left).min(right - 2.0);
                 let r = x(bar.right).max(l + 2.0);
                 let clip = Rect::from_min_max(pos2(l, y - h * 0.32), pos2(r, y + h * 0.32));
-                let active = if row.derived.is_some() { (a..b).contains(&minutes) } else { (a..=b).contains(&minutes) };
+                let active = if derived { (a..b).contains(&minutes) } else { (a..=b).contains(&minutes) };
                 // Overlapping active windows must keep their own layer color.
                 // Keep the outline inside the true interval and omit it when
                 // both strokes would cover a narrow clip entirely.

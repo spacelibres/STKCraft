@@ -18,7 +18,7 @@ const DOC_LIMIT: usize = 2_000;
 const DOC_DEPTH: usize = 5;
 const GENERATED_AT_FALLBACK: &str = "2026-11-08T00:00:00Z";
 // Group identity supports editing without an implicit position or propagation model.
-const EDITABLE_OBJECTS: [&str; 5] = ["Satellite", "Facility", "Target", "Sensor", "Constellation"];
+const EDITABLE_OBJECTS: [&str; 6] = ["Satellite", "Facility", "Target", "Sensor", "Constellation", "Chain"];
 
 fn repo_root() -> Option<PathBuf> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -69,6 +69,7 @@ fn command_applies_to(id: &str) -> Vec<String> {
         "object.create.facility" | "facility.set" => vec!["Facility"],
         "object.create.target" | "target.set" => vec!["Target"],
         "object.create.sensor" | "sensor.set" | "sensor.pointing" => vec!["Sensor"],
+        "object.create.chain" | "chain.set" | "chain.access" => vec!["Chain"],
         "object.create.constellation" | "constellation.set" | "constellation.access" => vec!["Constellation"],
         "object.visible" | "object.state" | "propagate.track" => stkcraft_knowledge::objects::RELATIVE_ENDPOINTS.to_vec(),
         "object.info" | "object.rename" | "object.remove" | "object.delete" => EDITABLE_OBJECTS.to_vec(),
@@ -283,6 +284,9 @@ fn knowledge_formulas() -> Result<Vec<FormulaInfo>, EngineError> {
                             "remaining":["sourceClassification","endpointQuantization","eventCompleteness","physicalAccuracy","rustCorrespondence"],
                             "offline":"cargo xtask lean --partition <compact-json-file> <independently-retained-sha256>"
                         },
+                        "chainLemma":{"theorem":"Stkcraft.chain_access","proofSha256":stkcraft_mathlib::CHAIN_PROOF_SHA256,
+                            "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"givenPathFamilyAndLinkWindows",
+                            "remaining":["graphEnumeration","eventCompleteness","physicalAccuracy","rustCorrespondence"]},
                         "finiteSetLemma":{"theorem":"Stkcraft.timeline_group","proofSha256":stkcraft_mathlib::TRANSITION_PROOF_SHA256,
                             "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"oneGroupedUpdateAndDistinctVotes"}
                     });

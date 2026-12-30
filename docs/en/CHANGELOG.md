@@ -4,6 +4,42 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.145] - 2026-12-30
+
+### Changes
+
+- Trace singular and plural kind labels, icons, navigation paths and undo history decisions at DEBUG level. Record language, type, static translation, icon, path length and allowlisted command IDs. Omit project object names.
+
+### Migration
+
+- Retain the 0.1.144 chain definition and P2es interface. No change to numerical models, permissions or project format.
+
+### Validation
+
+- Reproduced missing label records in 0.1.144. Verified individual English and Chinese label records for chains and satellites, history decisions, path privacy and behavior after removing the log sink.
+
+### Limitations
+
+- This check covers the named functions. Project-wide trace coverage remains unverified. The chain time window proof does not cover orbit accuracy.
+
+## [0.1.144] - 2026-12-30
+
+### Changes
+
+- P2es · 2026-12-30 · F15 / H4 · Store directed chains with physical endpoints and per-link filters. Compute simultaneous access along each strand and report the union and gaps across strands.
+
+### Migration
+
+- P2es · Optional chains in schema 14. Older readers reject projects containing chains. Rust callers must handle the new Chain variant of ObjectRef and ObjectKind. Removing a referenced endpoint also removes its dependent chains.
+
+### Validation
+
+- P2es · Reproduced the missing create command on 0.1.143. Verified the two-link result against timeline intersection, project round trips, deletion, undo and invalid definitions.
+
+### Limitations
+
+- P2es · At most eight physical connections with line of sight. No repeated nodes, network throughput, light-time delays or independent STK measurements. Algorithm refinement remains unproved.
+
 ## [0.1.143] - 2026-12-30
 
 ### Changes

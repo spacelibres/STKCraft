@@ -21,6 +21,7 @@ pub(crate) struct CanvasDrag {
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    chains: BTreeSet<u64>,
     names: BTreeMap<u64, String>,
     groups: BTreeMap<u64, (String, Vec<u64>)>,
     satellites: BTreeSet<u64>,
@@ -42,8 +43,27 @@ impl Catalog {
                     return None;
                 }
                 match row["kind"].as_str()? {
+                    "chain" => {
+                        if out.chains.len() >= stkcraft_scenario::chain::MAX_CHAINS || !row["definition"].is_object() {
+                            return None;
+                        }
+                        let graph: stkcraft_scenario::chain::ChainDefinition = serde::Deserialize::deserialize(&row["definition"]).ok()?;
+                        let mut ids = vec![u64::from(graph.start_id)];
+                        for path in graph.strands().ok()? {
+                            for i in path {
+                                let target = u64::from(graph.connections.get(i)?.to_id);
+                                if target != u64::from(graph.end_id) && !ids.contains(&target) {
+                                    ids.push(target);
+                                }
+                            }
+                        }
+                        ids.push(u64::from(graph.end_id));
+                        out.groups.insert(key, (name.into(), ids));
+                        out.chains.insert(key);
+                        continue;
+                    }
                     "constellation" => {
-                        if out.groups.len() >= stkcraft_scenario::constellation::MAX_GROUPS {
+                        if out.groups.len().saturating_sub(out.chains.len()) >= stkcraft_scenario::constellation::MAX_GROUPS {
                             return None;
                         }
                         let items = row["memberIds"].as_array().filter(|v| v.len() <= stkcraft_scenario::constellation::MAX_MEMBERS)?;
@@ -78,6 +98,7 @@ impl Catalog {
         v.space.hidden = self.hidden;
         v.names = self.names;
         v.space.groups = self.groups;
+        v.space.chains = self.chains;
         v.space.group = None;
         function_result(
             "web::Catalog::install",
@@ -88,6 +109,7 @@ impl Catalog {
 
 #[derive(Default)]
 pub(crate) struct Workspace {
+    chains: BTreeSet<u64>,
     pub groups: BTreeMap<u64, (String, Vec<u64>)>,
     pub group: Option<u64>,
     pub camera: Camera3d,
@@ -302,9 +324,10 @@ impl View {
         for (&id, (name, members)) in &self.space.groups {
             let active = self.space.group == Some(id);
             let title = escape(name);
-            let icon = glyph!("ui-stack");
+            let (icon, tip) =
+                if self.space.chains.contains(&id) { (glyph!("ui-link"), "筛选链路节点") } else { (glyph!("ui-stack"), "筛选星座成员") };
             let count = members.len();
-            objects.push_str(&format!(r#"<button data-cmd="object" data-object="{id}" aria-pressed="{active}" title="{title} · 筛选星座成员，再次选择显示全部">{icon}<span>{title}</span><small>{count}</small></button>"#));
+            objects.push_str(&format!(r#"<button data-cmd="object" data-object="{id}" aria-pressed="{active}" title="{title} · {tip}，再次选择显示全部">{icon}<span>{title}</span><small>{count}</small></button>"#));
         }
         let group = self.space.group.and_then(|id| self.space.groups.get(&id));
         let list = match group {

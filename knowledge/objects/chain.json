@@ -1,22 +1,22 @@
 {
   "objectType": "Chain",
   "displayName": "Chain",
-  "status": "planned",
+  "status": "available",
   "parentTypes": [
     "Scenario"
   ],
   "properties": [
     {
-      "key": "nodes",
-      "valueType": "array",
+      "key": "name",
+      "valueType": "string",
       "required": true,
-      "description": "Ordered chain nodes"
+      "description": "Unique chain name"
     },
     {
-      "key": "chainType",
-      "valueType": "enum",
-      "required": false,
-      "description": "Chain type"
+      "key": "definition",
+      "valueType": "object",
+      "required": true,
+      "description": "Physical startId, endId and 1–8 directed connections. Each link requires filters.los=true. No cycles or unused links."
     }
   ],
   "constraints": []

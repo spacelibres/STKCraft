@@ -37,6 +37,15 @@ const MCP_TOOLS: &[(&str, &str)] = &[
     ),
     ("object.state", "Query an object's state at elapsed TAI minutes in an explicit reference frame."),
     ("object.list", "List the objects in the current scenario."),
+    (
+        "object.create.chain",
+        "Store startId, endId and one to eight directed connections using physical object IDs. Require filters.los=true on each link.",
+    ),
+    ("chain.set", "Replace the entire directed chain definition atomically. Reject cycles, duplicate pairs and unused links."),
+    (
+        "chain.access",
+        "Solve simultaneous geometric strands locally. Use chain.complete for the union of paths and chain.strands for leg intersections. Connection numbers index view.tracks from one.",
+    ),
     ("object.create.constellation", "Create a non-owning group with ordered, distinct memberIds from object.list. Assign each sensor explicitly."),
     ("constellation.set", "Replace the entire explicit memberIds list. Empty membership is allowed. Never nests groups."),
     (
@@ -795,9 +804,11 @@ mod tests {
         let engine = Engine::new();
         for read_only in [true, false] {
             let tools = mcp_tools(&engine, read_only);
-            for name in ["object.create.constellation", "constellation.set", "constellation.access"] {
+            for name in
+                ["object.create.constellation", "constellation.set", "constellation.access", "object.create.chain", "chain.set", "chain.access"]
+            {
                 let tool = tools.iter().find(|v| v["name"] == name);
-                assert_eq!(tool.is_some(), !read_only || name == "constellation.access");
+                assert_eq!(tool.is_some(), !read_only || matches!(name, "constellation.access" | "chain.access"));
                 if let Some(tool) = tool {
                     assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
                 }
@@ -814,6 +825,9 @@ mod tests {
         let mut input = String::new();
         let versions = ["2025-11-25", "2025-06-18"];
         let denied = [
+            "object.create.chain",
+            "chain.set",
+            "chain.access",
             "object.create.constellation",
             "constellation.set",
             "constellation.access",
@@ -1337,7 +1351,7 @@ mod tests {
                 .filter(|v| v["execution"]["taskSupport"] == "optional")
                 .map(|v| v["name"].as_str().unwrap())
                 .collect();
-            assert_eq!(advertised, ["propagate.track", "access.compute", "timeline.compute", "report.preview"]);
+            assert_eq!(advertised, ["chain.access", "propagate.track", "access.compute", "timeline.compute", "report.preview"]);
             assert!(replies[2]["result"]["capabilities"].get("tasks").is_none());
             assert!(replies[3]["result"]["tools"].as_array().unwrap().iter().all(|t| t.get("execution").is_none()));
         }
@@ -1350,7 +1364,7 @@ mod tests {
         let mut engine = Engine::new();
         engine.execute("scenario.new", &json!({})).unwrap();
         let mut tasks = tasks::Registry::default();
-        for method in ["timeline.compute", "access.compute", "propagate.track", "report.preview"] {
+        for method in ["chain.access", "timeline.compute", "access.compute", "propagate.track", "report.preview"] {
             // Ordinary field validation can run in the worker. A payload over the
             // shared depth bound must fail before any worker or ticket exists.
             let invalid = (0..stkcraft_engine::compute::MAX_DEPTH).fold(Value::Null, |v, _| json!({"field":v}));

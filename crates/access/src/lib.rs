@@ -210,7 +210,9 @@ fn resolve_terminal(
             ObjectRef::Facility(f) => (f.body, Some((f.lat_deg, f.lon_deg, f.elevation_mask_deg))),
             ObjectRef::Target(t) => (t.body, Some((t.lat_deg, t.lon_deg, t.elevation_mask_deg))),
             ObjectRef::Sensor(_) => return Err(AccessError::InvalidRequest("a sensor cannot be a terminal")),
-            ObjectRef::Constellation(_) => return Err(AccessError::InvalidRequest("expand the constellation into directed member tracks first")),
+            ObjectRef::Constellation(_) | ObjectRef::Chain(_) => {
+                return Err(AccessError::InvalidRequest("expand the group into directed access tracks first"));
+            }
         };
         if body != BodyId::Earth {
             return Err(AccessError::NonEarthHost(object.name().to_owned()));

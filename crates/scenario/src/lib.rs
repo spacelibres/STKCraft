@@ -19,6 +19,8 @@ use stkcraft_math::Vec3;
 use stkcraft_time::{Epoch, EpochParts, TimeSpan, utc_date};
 use thiserror::Error;
 
+pub mod chain;
+pub use chain::Chain;
 pub mod constellation;
 pub use constellation::Constellation;
 mod earth_orientation;
@@ -93,6 +95,7 @@ pub enum ObjectKind {
     Target,
     Sensor,
     Constellation,
+    Chain,
 }
 
 impl ObjectKind {
@@ -104,6 +107,7 @@ impl ObjectKind {
             Self::Target => "target",
             Self::Sensor => "sensor",
             Self::Constellation => "constellation",
+            Self::Chain => "chain",
         }
     }
 }
@@ -857,7 +861,9 @@ fn checked_sensor_links<'a>(
                 return Err(ScenarioError::InvalidValue("sensor cannot track its own parent".into()));
             }
             match lookup(name) {
-                Some(ObjectRef::Sensor(_) | ObjectRef::Constellation(_)) => return Err(ScenarioError::InvalidParent(name.to_owned())),
+                Some(ObjectRef::Sensor(_) | ObjectRef::Constellation(_) | ObjectRef::Chain(_)) => {
+                    return Err(ScenarioError::InvalidParent(name.to_owned()));
+                }
                 None => return Err(ScenarioError::UnknownObject(name.to_owned())),
                 Some(target) => Some(target),
             }
@@ -890,6 +896,7 @@ pub enum ObjectRef<'a> {
     Target(&'a Target),
     Sensor(&'a Sensor),
     Constellation(&'a Constellation),
+    Chain(&'a Chain),
 }
 
 impl<'a> ObjectRef<'a> {
@@ -901,6 +908,7 @@ impl<'a> ObjectRef<'a> {
             Self::Target(v) => v.object_id,
             Self::Sensor(v) => v.object_id,
             Self::Constellation(v) => v.object_id,
+            Self::Chain(v) => v.object_id,
         };
         stkcraft_trace::function_result("scenario::ObjectRef::id", || {
             stkcraft_trace::json!({
@@ -917,6 +925,7 @@ impl<'a> ObjectRef<'a> {
             Self::Target(object) => &object.name,
             Self::Sensor(object) => &object.name,
             Self::Constellation(object) => &object.name,
+            Self::Chain(object) => &object.name,
         };
         // Display names can contain private mission identifiers. Trace only the UTF-8 length.
         stkcraft_trace::function_result(
@@ -933,6 +942,7 @@ impl<'a> ObjectRef<'a> {
             Self::Target(o) => (ObjectKind::Target, o.object_id),
             Self::Sensor(o) => (ObjectKind::Sensor, o.object_id),
             Self::Constellation(o) => (ObjectKind::Constellation, o.object_id),
+            Self::Chain(o) => (ObjectKind::Chain, o.object_id),
         };
         stkcraft_trace::function_result(
             "scenario::ObjectRef::kind",
@@ -943,7 +953,7 @@ impl<'a> ObjectRef<'a> {
 
     pub fn parent(self) -> Option<&'a str> {
         let parent = match self {
-            Self::Satellite(_) | Self::Facility(_) | Self::Target(_) | Self::Constellation(_) => None,
+            Self::Satellite(_) | Self::Facility(_) | Self::Target(_) | Self::Constellation(_) | Self::Chain(_) => None,
             Self::Sensor(object) => Some(object.parent.as_str()),
         };
         stkcraft_trace::function_result(
@@ -960,6 +970,7 @@ impl<'a> ObjectRef<'a> {
             Self::Target(object) => object.color,
             Self::Sensor(object) => object.color,
             Self::Constellation(object) => object.color,
+            Self::Chain(object) => object.color,
         };
         stkcraft_trace::function_result(
             "scenario::ObjectRef::color",
@@ -1072,6 +1083,7 @@ pub struct Scenario {
     pub access: AccessSettings,
     timeline_views: Vec<timeline::TimelineView>,
     constellations: Vec<Constellation>,
+    chains: Vec<Chain>,
     pub gm_bindings: Vec<GmBinding>,
     pub satellites: Vec<Satellite>,
     pub facilities: Vec<Facility>,
@@ -1107,6 +1119,7 @@ impl Clone for Scenario {
             access: self.access,
             timeline_views: self.timeline_views.clone(),
             constellations: self.constellations.clone(),
+            chains: self.chains.clone(),
             gm_bindings: self.gm_bindings.clone(),
             satellites: self.satellites.clone(),
             facilities: self.facilities.clone(),
@@ -1281,6 +1294,8 @@ struct ScenarioFile {
     timeline_views: Vec<timeline::TimelineView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "timeline::bounded::<_,_,{constellation::MAX_GROUPS}>")]
     constellations: Vec<Constellation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "timeline::bounded::<_,_,{chain::MAX_CHAINS}>")]
+    chains: Vec<Chain>,
     gm_bindings: Vec<GmBinding>,
     objects: Vec<ObjectFile>,
 }
@@ -1399,6 +1414,7 @@ impl Scenario {
             && self.targets == other.targets
             && self.sensors == other.sensors
             && self.constellations == other.constellations
+            && self.chains == other.chains
             && self.satellites == other.satellites;
         stkcraft_trace::function_result("scenario::Scenario::same_analysis_inputs", || {
             stkcraft_trace::json!({
@@ -1464,6 +1480,7 @@ impl Scenario {
             access: AccessSettings::default(),
             timeline_views: Vec::new(),
             constellations: Vec::new(),
+            chains: Vec::new(),
             gm_bindings: Vec::new(),
             satellites: Vec::new(),
             facilities: Vec::new(),
@@ -1532,6 +1549,7 @@ impl Scenario {
             access: AccessSettings::default(),
             timeline_views: Vec::new(),
             constellations: Vec::new(),
+            chains: Vec::new(),
             gm_bindings: Vec::new(),
             satellites,
             facilities: Vec::new(),
@@ -1541,10 +1559,11 @@ impl Scenario {
     }
 
     pub fn total_objects(&self) -> usize {
-        let count = self.satellites.len() + self.facilities.len() + self.targets.len() + self.sensors.len() + self.constellations.len();
+        let count =
+            self.satellites.len() + self.facilities.len() + self.targets.len() + self.sensors.len() + self.constellations.len() + self.chains.len();
         stkcraft_trace::function_result("scenario::Scenario::total_objects", || {
             stkcraft_trace::json!({"input":{"satellites":self.satellites.len(),"facilities":self.facilities.len(),"targets":self.targets.len(),
-            "sensors":self.sensors.len(),"constellations":self.constellations.len()},"output":{"count":count}})
+            "sensors":self.sensors.len(),"constellations":self.constellations.len(),"chains":self.chains.len()},"output":{"count":count}})
         });
         count
     }
@@ -1565,9 +1584,10 @@ impl Scenario {
         objects.extend(self.targets.iter().map(ObjectRef::Target));
         objects.extend(self.sensors.iter().map(ObjectRef::Sensor));
         objects.extend(self.constellations.iter().map(ObjectRef::Constellation));
+        objects.extend(self.chains.iter().map(ObjectRef::Chain));
         stkcraft_trace::function_result(
             "scenario::Scenario::objects",
-            || stkcraft_trace::json!({"input":{"constellations":self.constellations.len()},"output":{"count":objects.len()}}),
+            || stkcraft_trace::json!({"input":{"constellations":self.constellations.len(),"chains":self.chains.len()},"output":{"count":objects.len()}}),
         );
         objects
     }
@@ -1589,6 +1609,7 @@ impl Scenario {
             .chain(self.targets.iter().map(ObjectRef::Target))
             .chain(self.sensors.iter().map(ObjectRef::Sensor))
             .chain(self.constellations.iter().map(ObjectRef::Constellation))
+            .chain(self.chains.iter().map(ObjectRef::Chain))
             .find(|o| o.id() == id);
         stkcraft_trace::function_result(
             "scenario::Scenario::object_by_id",
@@ -1606,7 +1627,8 @@ impl Scenario {
             .or_else(|| self.facilities.iter().find(|o| o.name == name).map(ObjectRef::Facility))
             .or_else(|| self.targets.iter().find(|o| o.name == name).map(ObjectRef::Target))
             .or_else(|| self.sensors.iter().find(|o| o.name == name).map(ObjectRef::Sensor))
-            .or_else(|| self.constellations.iter().find(|o| o.name == name).map(ObjectRef::Constellation));
+            .or_else(|| self.constellations.iter().find(|o| o.name == name).map(ObjectRef::Constellation))
+            .or_else(|| self.chains.iter().find(|o| o.name == name).map(ObjectRef::Chain));
         stkcraft_trace::function_result(
             "scenario::Scenario::object",
             || stkcraft_trace::json!({"input":{"name_bytes":name.len()},"output":{"found":found.is_some(),"object_id":found.map(ObjectRef::id)}}),
@@ -2073,6 +2095,17 @@ impl Scenario {
             });
             self.constellations.retain(|c| c.object_id != id);
             let gone: HashSet<_> = removed.iter().map(|o| o.object_id).collect();
+            // Never reconnect a deleted relay by name, or silently change the available paths.
+            self.chains.retain(|chain| {
+                if chain.object_id == id {
+                    return false;
+                }
+                if chain.definition.connections.iter().any(|e| gone.contains(&e.from_id) || gone.contains(&e.to_id)) {
+                    removed.push(ObjectRef::Chain(chain).info());
+                    return false;
+                }
+                true
+            });
             for group in &mut self.constellations {
                 group.member_ids.retain(|id| !gone.contains(id));
             }
@@ -2116,6 +2149,11 @@ impl Scenario {
                 return Err(ScenarioError::DuplicateObject(new_name.to_string()));
             }
             match kind {
+                ObjectKind::Chain => {
+                    if let Some(chain) = self.chains.iter_mut().find(|g| g.object_id == id) {
+                        chain.name = new_name.to_string();
+                    }
+                }
                 ObjectKind::Constellation => {
                     if let Some(group) = self.constellations.iter_mut().find(|g| g.object_id == id) {
                         group.name = new_name.to_string();
@@ -2176,6 +2214,7 @@ impl Scenario {
         let result = (|| match object {
             ObjectRef::Satellite(satellite) => Ok(satellite.body),
             ObjectRef::Constellation(group) => Err(ScenarioError::NoState(group.name.clone())),
+            ObjectRef::Chain(group) => Err(ScenarioError::NoState(group.name.clone())),
             ObjectRef::Facility(facility) => Ok(facility.body),
             ObjectRef::Target(target) => Ok(target.body),
             ObjectRef::Sensor(sensor) => match self.bound_sensor_links(sensor)?.parent {
@@ -2389,7 +2428,7 @@ impl Scenario {
         let result = (|| {
             let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
             let (body, lat_deg, lon_deg, height_km) = match object {
-                ObjectRef::Constellation(_) => return Err(ScenarioError::NoState(name.to_string())),
+                ObjectRef::Constellation(_) | ObjectRef::Chain(_) => return Err(ScenarioError::NoState(name.to_string())),
                 ObjectRef::Satellite(_) => return Ok(None),
                 ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
                 ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
@@ -2510,7 +2549,7 @@ impl Scenario {
                 }
                 ObjectRef::Facility(f) => (f.lat_deg, f.lon_deg, f.height_km),
                 ObjectRef::Target(t) => (t.lat_deg, t.lon_deg, t.height_km),
-                ObjectRef::Sensor(_) | ObjectRef::Constellation(_) => return Err(ScenarioError::NoState(name.to_string())),
+                ObjectRef::Sensor(_) | ObjectRef::Constellation(_) | ObjectRef::Chain(_) => return Err(ScenarioError::NoState(name.to_string())),
             };
             validate_ground_position(lat, lon, h)?;
             Ok((lat, lon, h))
@@ -2741,6 +2780,7 @@ impl Scenario {
                 access: self.access,
                 timeline_views: self.timeline_views.clone(),
                 constellations: self.constellations.clone(),
+                chains: self.chains.clone(),
                 gm_bindings: self.gm_bindings.clone(),
                 objects,
             };
@@ -2841,6 +2881,7 @@ impl Scenario {
                 scene.rotation = EarthRotation::Iers2010(None);
             }
             scene.restore_constellations(file.constellations)?;
+            scene.restore_chains(file.chains)?;
             for view in file.timeline_views {
                 if scene.timeline_views.iter().any(|v| v.name == view.name) {
                     return Err(ScenarioError::Corrupt("duplicate timeline view".into()));
@@ -3021,6 +3062,7 @@ impl Scenario {
                 access,
                 timeline_views: Vec::new(),
                 constellations: Vec::new(),
+                chains: Vec::new(),
                 gm_bindings,
                 satellites,
                 facilities,

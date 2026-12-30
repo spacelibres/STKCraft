@@ -16,7 +16,7 @@ pub const MAX_ZOOM_POWER: u8 = 12;
 #[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
 struct Entry<T>(#[serde(deserialize_with = "named_fields")] T);
 
-fn named_fields<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+pub(super) fn named_fields<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     struct Fields<T>(std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Fields<T> {
         type Value = T;
@@ -190,7 +190,7 @@ impl TrackFilters {
         matches
     }
 
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         let half = |a: &f64| (0.0..=180.0).contains(a);
         let valid = self.min_elevation_deg.is_none_or(|a| (-90.0..=90.0).contains(&a))
             && self.range_km.is_none_or(|[lo, hi]| lo >= 0.0 && lo <= hi && hi.is_finite())
@@ -242,8 +242,12 @@ impl TimelineView {
             {
                 return Err(ScenarioError::InvalidValue("invalid timeline viewport or selection".into()));
             }
-            let ids: std::collections::HashSet<_> =
-                scene.objects().into_iter().filter(|o| !matches!(o, super::ObjectRef::Constellation(_))).map(|o| o.id()).collect();
+            let ids: std::collections::HashSet<_> = scene
+                .objects()
+                .into_iter()
+                .filter(|o| !matches!(o, super::ObjectRef::Constellation(_) | super::ObjectRef::Chain(_)))
+                .map(|o| o.id())
+                .collect();
             for (i, t) in self.tracks.iter().enumerate() {
                 if t.from_id == 0
                     || t.to_id == 0

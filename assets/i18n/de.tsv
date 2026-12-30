@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>German translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Abspielen
+	Chain	Kette
+	Chains	Ketten
+	Save chain	Kette speichern
+	Update chain	Kette aktualisieren
+	Compute chain	Kette berechnen
 	Constellation	Konstellation
 	Constellations	Konstellationen
 	Members	Mitglieder

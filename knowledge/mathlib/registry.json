@@ -333,6 +333,19 @@
       "timelineAudit": {
         "algorithm": "interval-set-tai-v2",
         "algorithmStatus": "unproved",
+        "chainLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "9b094c3492a66388b29006fa583b78d7b3c541cee34de98834bad55d7faad5c9",
+          "remaining": [
+            "graphEnumeration",
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "scope": "givenPathFamilyAndLinkWindows",
+          "theorem": "Stkcraft.chain_access"
+        },
         "checks": [
           "positiveWidths",
           "orderedDisjointRows",

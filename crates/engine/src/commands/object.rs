@@ -6,8 +6,8 @@ pub(crate) fn cmd_object_visible(engine: &mut Engine, params: &Value) -> Result<
     let result: Result<Value, EngineError> = (|| {
         let name = string_param(params, "name")?;
         let object = engine.require_scenario()?.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_owned())))?;
-        if matches!(object, ObjectRef::Constellation(_)) {
-            return Err(invalid_params("a constellation has no independent graphics"));
+        if matches!(object, ObjectRef::Constellation(_) | ObjectRef::Chain(_)) {
+            return Err(invalid_params("a group has no independent graphics"));
         }
         let id = object.id();
         if let Some(value) = params.get("visible") {
@@ -39,7 +39,7 @@ pub(crate) fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Va
             .into_iter()
             .map(|object| {
                 let mut value = object_json(object, unit);
-                if !matches!(object, ObjectRef::Constellation(_)) {
+                if !matches!(object, ObjectRef::Constellation(_) | ObjectRef::Chain(_)) {
                     value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
                 }
                 value
@@ -607,6 +607,7 @@ pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result
                     ObjectRef::Target(_) => "target",
                     ObjectRef::Sensor(_) => "sensor",
                     ObjectRef::Constellation(_) => "constellation",
+                    ObjectRef::Chain(_) => "chain",
                 },
             );
         let input = json!({"object_kind": kind, "kinematics":params.get("kinematics").and_then(Value::as_bool),"minutes": params.get("minutes").and_then(Value::as_f64), "time_scale": "TAI"});
@@ -654,7 +655,7 @@ pub(crate) fn cmd_object_info(engine: &mut Engine, params: &Value) -> Result<Val
         let scenario = engine.require_scenario()?;
         let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
         let mut value = object_json(object, scenario.display.length_unit);
-        if !matches!(object, ObjectRef::Constellation(_)) {
+        if !matches!(object, ObjectRef::Constellation(_) | ObjectRef::Chain(_)) {
             value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
         }
         Ok(value)

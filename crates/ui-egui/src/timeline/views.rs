@@ -8,10 +8,19 @@ use stkcraft_trace::function_result;
 impl TimelineState {
     pub(super) fn view_editor(&mut self, ui: &mut egui::Ui, scene: &Scenario, lang: Language, idle: bool) -> Option<&'static str> {
         let views = scene.timeline_views();
+        let chains = scene.chains();
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(idle && !views.is_empty(), |ui| {
+            ui.add_enabled_ui(idle && (!views.is_empty() || !chains.is_empty()), |ui| {
                 ui.menu_button(lang.t("Saved views"), |ui| {
+                    for chain in chains {
+                        let title = format!("{} · {}", lang.t("Chain"), chain.name);
+                        if ui.selectable_label(self.view_name == chain.name, title).clicked() {
+                            self.view_name.clone_from(&chain.name);
+                            self.view_status.clear();
+                            ui.close();
+                        }
+                    }
                     for view in views {
                         let title = format!("{}  ·  {}", view.name, view.tracks.len());
                         if ui.selectable_label(self.view_name == view.name, title).clicked() {
@@ -30,11 +39,14 @@ impl TimelineState {
                 self.view_status.clear();
             }
             let known = views.iter().any(|v| v.name == self.view_name);
+            let chain = chains.iter().any(|c| c.name == self.view_name);
             let valid = stkcraft_scenario::validate_object_name(&self.view_name).is_ok();
             for (icon, enabled, label, id) in [
                 (Icon::Refresh, known, "Recompute view", "ui.timeline.replay"),
                 (Icon::Save, !self.layers.rows.is_empty() && valid, if known { "Update view" } else { "Save view" }, "ui.timeline.save"),
                 (Icon::Delete, known, "Delete view", "ui.timeline.delete"),
+                (Icon::Link, !self.layers.rows.is_empty() && valid, if chain { "Update chain" } else { "Save chain" }, "ui.timeline.chain_save"),
+                (Icon::Access, chain, "Compute chain", "ui.timeline.chain_run"),
             ] {
                 if tool(ui, icon, lang.t(label), enabled && idle, false).clicked() {
                     command = Some(id);
@@ -42,7 +54,11 @@ impl TimelineState {
             }
             if !self.view_status.is_empty() {
                 ui.label(&self.view_status);
-            } else if idle && self.layers.rows.is_empty() && !known {
+            } else if let Some((name, series)) = &self.layers.chain
+                && name == &self.view_name
+            {
+                ui.monospace(format!("{} · {} · {:.3} s", lang.t("Chain"), series.windows.len(), series.total_seconds));
+            } else if idle && self.layers.rows.is_empty() && !known && !chain {
                 ui.label(lang.t("Pin a track to save a view"));
             }
         });
@@ -89,6 +105,24 @@ impl TimelineState {
 }
 
 impl StkApp {
+    /// Open a stored chain in the floating editor and start the normal background
+    /// computation. A true result only acknowledges submission.
+    pub fn open_chain(&mut self, name: &str) -> bool {
+        let submitted = if self.panel_analysis.is_some() || self.startup_analysis.is_some() || stkcraft_scenario::validate_object_name(name).is_err()
+        {
+            false
+        } else {
+            let previous = std::mem::replace(&mut self.timeline.view_name, name.to_owned());
+            let ok = self.view_command("chain_run");
+            if !ok {
+                self.timeline.view_name = previous;
+            }
+            ok
+        };
+        function_result("ui::StkApp::open_chain", || json!({"input":{"name_bytes":name.len()},"output":{"submitted":submitted},"error":!submitted}));
+        submitted
+    }
+
     pub(crate) fn view_command(&mut self, action: &str) -> bool {
         self.windows.timeline = true;
         let result = (|| {
@@ -111,6 +145,18 @@ impl StkApp {
             let name = self.timeline.view_name.clone();
             let params = json!({"name":name});
             match action {
+                "chain_save" => {
+                    let view = self.timeline.capture(&e)?;
+                    let definition = stkcraft_scenario::chain::ChainDefinition::from_tracks(&view.tracks)?;
+                    let id = if matches!(e.require_scenario()?.object(&name), Some(stkcraft_scenario::ObjectRef::Chain(_))) {
+                        "chain.set"
+                    } else {
+                        "object.create.chain"
+                    };
+                    e.execute(id, &json!({"name":name,"definition":definition}))?;
+                    self.dirty = true;
+                    self.timeline.view_status = self.language.t("Save the project to keep changes").into();
+                }
                 "save" => {
                     let view = self.timeline.capture(&e)?;
                     e.execute("timeline.set", &json!({"view":view}))?;
@@ -123,8 +169,8 @@ impl StkApp {
                     self.timeline.view_name.clear();
                     self.timeline.view_status = self.language.t("Save the project to keep changes").into();
                 }
-                "replay" => {
-                    let job = e.start_analysis("timeline.compute", params)?;
+                "replay" | "chain_run" => {
+                    let job = e.start_analysis(if action == "chain_run" { "chain.access" } else { "timeline.compute" }, params)?;
                     self.panel_analysis = Some(PanelAnalysis { job, intent: AnalysisIntent::Timeline { name }, stopping: None });
                     self.timeline.view_status.clear();
                 }
@@ -133,7 +179,7 @@ impl StkApp {
             Ok(())
         })();
         function_result("ui::timeline::view_command", || {
-            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","name_bytes":self.timeline.view_name.len()},
+            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
             "output":{"pending":self.panel_analysis.is_some(),"dirty":self.dirty,"open":self.timeline.views_open},"error":result.is_err()})
         });
         if let Err(error) = result {
@@ -152,7 +198,26 @@ impl StkApp {
             let shared = self.engine.clone();
             let e = shared.lock().map_err(|_| EngineError::AnalysisWorker)?;
             let scene = e.require_scenario()?;
-            let view = scene.timeline_views().iter().find(|v| v.name == self.timeline.view_name).ok_or(EngineError::StaleAnalysis)?;
+            let projected;
+            let mut summary = None;
+            let view = if let Some(report) = value.get("chain") {
+                let Some(stkcraft_scenario::ObjectRef::Chain(c)) = scene.object(&self.timeline.view_name) else {
+                    return Err(EngineError::StaleAnalysis);
+                };
+                if report["objectId"] != c.object_id || report["definition"] != json!(c.definition) {
+                    return Err(EngineError::StaleAnalysis);
+                }
+                let windows = stkcraft_engine::intervals::windows_from_result(&report["complete"]).ok_or(EngineError::AnalysisWorker)?;
+                let series = stkcraft_engine::intervals::Series::from_windows(windows)?;
+                if stkcraft_engine::intervals::series_json(&series) != report["complete"] {
+                    return Err(EngineError::AnalysisWorker);
+                }
+                summary = Some((c.name.clone(), series));
+                projected = c.timeline()?;
+                &projected
+            } else {
+                scene.timeline_views().iter().find(|v| v.name == self.timeline.view_name).ok_or(EngineError::StaleAnalysis)?
+            };
             if e.scene_revision().as_ref() != Some(&revision) || value.get("view") != Some(&json!(view)) {
                 return Err(EngineError::StaleAnalysis);
             }
@@ -183,17 +248,25 @@ impl StkApp {
                 rows.push(Layer { run: Arc::new(run), visible: track.visible, swatch: track.swatch });
             }
             let last_cursor = Timeline::project(scene, e.minutes, &[]).and_then(|axis| axis.cursor);
-            let selected = view.tracks.get(view.selected).and_then(|t| scene.object_by_id(t.from_id)).ok_or(EngineError::StaleAnalysis)?;
+            let selected =
+                if summary.is_some() { scene.object(&view.name) } else { view.tracks.get(view.selected).and_then(|t| scene.object_by_id(t.from_id)) }
+                    .ok_or(EngineError::StaleAnalysis)?;
+            if summary.is_some() {
+                self.windows.inspector = true;
+                self.windows.expanded = true;
+                self.active_tab = RightTab::Properties;
+            }
             self.remember_object(scene, selected);
             self.timeline.stop_range_loop(&mut self.playing);
             self.timeline.range_error = false;
             self.timeline.layers = Layers {
+                chain: summary,
                 rows,
                 selected: Some(view.selected),
                 revision: Some(revision),
                 zoom: view.zoom_power,
                 left: view.left,
-                compact: view.compact,
+                compact: view.compact || view.tracks.len() >= 4 && value.get("chain").is_some(),
                 last_cursor,
                 ..Default::default()
             };
@@ -201,7 +274,7 @@ impl StkApp {
             self.timeline.active = None;
             self.timeline.expired = false;
             self.timeline.notice = None;
-            self.timeline.view_status = self.language.t("View recomputed").into();
+            self.timeline.view_status = if self.timeline.layers.chain.is_some() { String::new() } else { self.language.t("View recomputed").into() };
             self.access_run = None;
             self.access_status = self.language.t("Access: not computed").into();
             self.access_page = 0;

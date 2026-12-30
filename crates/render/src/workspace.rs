@@ -97,17 +97,21 @@ impl Layout {
             let pad = if width < 660 { 6 } else { 12 };
             let available = (width - 2 * pad).max(1);
             let room = (height - top - pad).max(1);
+            // Default floating windows share the vertical space. Preserve explicit
+            // user placement, and leave small viewports free to stack panels.
+            let separate = self.timeline && self.inspector && self.time_origin.is_none() && self.tools_origin.is_none() && room >= 500;
+            let preferred = if self.expanded {
+                (height * 59 / 100).clamp(350, 720)
+            } else {
+                (height * 29 / 100).clamp(if width <= 820 { 285 } else { 238 }, 360)
+            };
+            let inspector_height = if room >= 670 { 312 } else { 260 };
+            let ruler = if separate { preferred.min(room - pad - inspector_height).max(210) } else { preferred.min(room) };
+            let above = if separate { room - pad - ruler } else { room };
             let (w, h, origin) = match panel {
-                Panel::Tree => (228.min(available), 340.min(room), self.tree_origin),
-                Panel::Inspector => ((width / 3).clamp(380, 570).min(available), 594.min(room), self.tools_origin),
-                Panel::Timeline => {
-                    let h = if self.expanded {
-                        (height * 59 / 100).clamp(350, 720)
-                    } else {
-                        (height * 29 / 100).clamp(if width <= 820 { 285 } else { 238 }, 360)
-                    };
-                    ((width * 9 / 10).clamp(960, 1600).min(available), h.min(room), self.time_origin)
-                }
+                Panel::Tree => (228.min(available), 340.min(if self.tree_origin.is_none() { above } else { room }), self.tree_origin),
+                Panel::Inspector => ((width / 3).clamp(380, 570).min(available), 594.min(above), self.tools_origin),
+                Panel::Timeline => ((width * 9 / 10).clamp(960, 1600).min(available), ruler, self.time_origin),
             };
             let right = (width - pad - w).max(0);
             let bottom = (height - pad - h).max(top);
@@ -120,7 +124,7 @@ impl Layout {
         })();
         function_result("render::workspace::Layout::bounds", || {
             json!({
-                "input":{"panel":format!("{panel:?}"),"surface_px":[width,height],"top_px":top,"expanded":self.expanded},
+                "input":{"panel":format!("{panel:?}"),"surface_px":[width,height],"top_px":top,"expanded":self.expanded,"timeline":self.timeline,"inspector":self.inspector,"placed":self.tools_origin.is_some()||self.time_origin.is_some()},
                 "output":{"rect_px":result.map(|b|[b.x,b.y,b.width,b.height])},"error":result.is_none()
             })
         });
@@ -131,6 +135,19 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_inspector_keeps_timeline_controls_reachable() {
+        for expanded in [true, false] {
+            let state = Layout { timeline: true, inspector: true, expanded, ..Default::default() };
+            for (w, h, top) in [(1420, 900, 152), (1280, 800, 152), (1100, 700, 180), (390, 844, 162)] {
+                let tools = state.bounds(Panel::Inspector, w, h, top).unwrap();
+                let ruler = state.bounds(Panel::Timeline, w, h, top).unwrap();
+                assert!(tools.y + tools.height < ruler.y);
+                assert!(tools.height >= 260);
+            }
+        }
+    }
+
     #[test]
     fn one_scene_and_independently_restorable_floating_windows() {
         let mut state = Layout::default();

@@ -1053,6 +1053,8 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         call(18, "scenario.set", json!({"startMinutes":1.,"stopMinutes":2.})),
         call(19, "object.create.constellation", json!({"name":"Pair","memberIds":[]})),
         call(20, "constellation.set", json!({"name":"Pair","memberIds":[]})),
+        call(21, "object.create.chain", json!({})),
+        call(22, "chain.set", json!({})),
     ];
     let input = requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let out = cli_mcp_args(&["--project", path.to_str().unwrap(), "--read-only"], &input);
@@ -1061,7 +1063,9 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
     assert_eq!(r.len(), requests.len());
     assert_eq!(r[1]["result"]["protocolVersion"], "2025-06-18");
     let tools = r[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 23);
+    assert_eq!(tools.len(), 24);
+    assert!(tools.iter().any(|t| t["name"] == "chain.access"));
+    assert!(!tools.iter().any(|t| matches!(t["name"].as_str(), Some("object.create.chain" | "chain.set"))));
     assert!(tools.iter().any(|t| t["name"] == "constellation.access"));
     assert!(!tools.iter().any(|t| matches!(t["name"].as_str(), Some("object.create.constellation" | "constellation.set"))));
     let relative = tools.iter().find(|t| t["name"] == "object.relative").unwrap();
@@ -1080,7 +1084,7 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
     }
-    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
+    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] {
         assert_eq!(r[i]["error"]["code"], -32602, "{}", r[i]);
         assert!(r[i].get("result").is_none());
     }
@@ -1223,6 +1227,13 @@ fn native_task_stdio_matches_iss_tracks_access_timeline_and_reports() {
         .unwrap();
     engine.execute("scenario.set", &json!({"startMinutes":233.,"stopMinutes":251.})).unwrap();
     let anchor = engine.require_scenario().unwrap().object("Cubic").unwrap().id();
+    let start = engine.require_scenario().unwrap().object("YARL").unwrap().id();
+    let end = engine.require_scenario().unwrap().object("GRZL").unwrap().id();
+    let relay = json!({"name":"Relay","definition":{"startId":start,"endId":end,"connections":[
+        {"fromId":start,"toId":anchor,"filters":{"los":true}},
+        {"fromId":anchor,"toId":end,"filters":{"los":true}}
+    ]}});
+    engine.execute("object.create.chain", &relay).unwrap();
     let project = temp_path("task-replay.stkcraft");
     engine.execute("scenario.save", &json!({"path":project})).unwrap();
     let before = std::fs::read(&project).unwrap();
@@ -1260,6 +1271,7 @@ fn native_task_stdio_matches_iss_tracks_access_timeline_and_reports() {
         let init = rpc("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}));
         assert!(init["result"]["capabilities"]["tasks"]["requests"]["tools"]["call"].is_object());
         let tasks = [
+            ("chain.access", json!({"name":"Relay","includeTransitions":true})),
             ("propagate.track", json!({"name":"Cubic","frame":"ecef","sampleSeconds":37})),
             ("access.compute", json!({"from":"YARL","to":"Cubic","constraints":["los"]})),
             ("timeline.compute", json!({"name":"Daily"})),
@@ -2768,9 +2780,12 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let responses = mcp_responses(&output);
     assert_eq!(responses.len(), 3, "{responses:?}");
     let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
-    assert_eq!(tools.len(), 36);
+    assert_eq!(tools.len(), 39);
     let engine = stkcraft_engine::Engine::new();
     for (name, read) in [
+        ("chain.access", true),
+        ("object.create.chain", false),
+        ("chain.set", false),
         ("constellation.access", true),
         ("object.create.constellation", false),
         ("constellation.set", false),
