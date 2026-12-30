@@ -2,7 +2,7 @@
 use super::*;
 use layers::{Layer, Layers};
 use stkcraft_engine::EngineError;
-use stkcraft_engine::intervals::DurationOrder;
+use stkcraft_engine::intervals::{DurationOrder, StrandGrid};
 use stkcraft_scenario::timeline::{TimelineTrack, TimelineView};
 use stkcraft_trace::function_result;
 
@@ -52,6 +52,7 @@ impl TimelineState {
             ] {
                 let selected = self.layers.chain.as_ref().is_some_and(|summary| {
                     summary.name == self.view_name
+                        && summary.route.sampling.as_ref().map(|s| s.grid) == self.route_grid
                         && matches!(
                             (id, summary.route.order),
                             ("ui.timeline.chain_run", DurationOrder::Longest) | ("ui.timeline.chain_shortest", DurationOrder::Shortest)
@@ -61,26 +62,68 @@ impl TimelineState {
                     command = Some(id);
                 }
             }
+            if chain {
+                if tool(ui, Icon::Time, lang.t("Sample path selection"), idle, self.route_grid.is_some()).clicked() {
+                    command = Some("ui.timeline.chain_grid");
+                }
+                if let Some(grid) = &mut self.route_grid {
+                    let mut seconds = grid.step_ns / 1_000_000_000;
+                    let field = egui::DragValue::new(&mut seconds).range(1..=86_400).suffix(" s");
+                    if ui.add_enabled(idle, field).on_hover_text(lang.t("Path sample step")).changed() {
+                        grid.step_ns = seconds.clamp(1, 86_400) * 1_000_000_000;
+                    }
+                    if tool(ui, Icon::NextEdge, lang.t("Include path boundaries"), idle, grid.include_edges).clicked() {
+                        command = Some("ui.timeline.chain_edges");
+                    }
+                    if let Some(summary) = self.layers.chain.as_ref().filter(|s| s.name == self.view_name)
+                        && summary.route.sampling.as_ref().map(|v| v.grid) != Some(*grid)
+                        && tool(ui, Icon::Apply, lang.t("Apply sampling"), idle, false).clicked()
+                    {
+                        command =
+                            Some(if summary.route.order == DurationOrder::Longest { "ui.timeline.chain_run" } else { "ui.timeline.chain_shortest" });
+                    }
+                }
+            }
             if !self.view_status.is_empty() {
                 ui.label(&self.view_status);
             } else if let Some(summary) = &self.layers.chain
                 && summary.name == self.view_name
             {
                 let series = &summary.route.coverage.any;
-                ui.monospace(format!(
-                    "{} · {:.3} s · {} {}",
-                    series.windows.len(),
-                    series.total_seconds,
-                    lang.t("Handovers"),
-                    summary.route.handovers
-                ));
+                if let Some(samples) = &summary.route.sampling {
+                    ui.monospace(format!(
+                        "n={} · {} {:.3} s · {} {:.3} s",
+                        samples.samples.len(),
+                        lang.t("Missed"),
+                        samples.missed_ns as f64 / 1e9,
+                        lang.t("Expired selection"),
+                        samples.expired_ns as f64 / 1e9
+                    ))
+                    .on_hover_text(format!(
+                        "{} · {:.3} s · {} {}\n{} ns · {} ns",
+                        series.windows.len(),
+                        series.total_seconds,
+                        lang.t("Handovers"),
+                        summary.route.handovers,
+                        samples.missed_ns,
+                        samples.expired_ns
+                    ));
+                } else {
+                    ui.monospace(format!(
+                        "{} · {:.3} s · {} {}",
+                        series.windows.len(),
+                        series.total_seconds,
+                        lang.t("Handovers"),
+                        summary.route.handovers
+                    ));
+                }
             } else if idle && self.layers.rows.is_empty() && !known && !chain {
                 ui.label(lang.t("Pin a track to save a view"));
             }
         });
         function_result(
             "ui::timeline::view_editor",
-            || json!({"input":{"views":views.len(),"idle":idle,"pins":self.layers.rows.len()},"output":{"command":command}}),
+            || json!({"input":{"views":views.len(),"idle":idle,"pins":self.layers.rows.len()},"output":{"command":command,"step_ns":self.route_grid.map(|g|g.step_ns.to_string()),"edges":self.route_grid.map(|g|g.include_edges)}}),
         );
         command
     }
@@ -132,23 +175,39 @@ impl StkApp {
     /// Request a particular remaining-duration policy. The same request
     /// identity is checked when the background response reaches the editor.
     pub fn open_chain_with_order(&mut self, name: &str, order: DurationOrder) -> bool {
-        let submitted = if self.panel_analysis.is_some() || self.startup_analysis.is_some() || stkcraft_scenario::validate_object_name(name).is_err()
+        let submitted = self.open_chain_with_grid(name, order, None);
+        function_result(
+            "ui::StkApp::open_chain_with_order",
+            || json!({"input":{"name_bytes":name.len(),"order":format!("{order:?}")},"output":{"submitted":submitted},"error":!submitted}),
+        );
+        submitted
+    }
+
+    /// The editor represents whole seconds from 1 s through one day.
+    /// For finer sampling use the report library or the local command.
+    pub fn open_chain_with_grid(&mut self, name: &str, order: DurationOrder, grid: Option<StrandGrid>) -> bool {
+        let submitted = if self.panel_analysis.is_some()
+            || self.startup_analysis.is_some()
+            || stkcraft_scenario::validate_object_name(name).is_err()
+            || grid.is_some_and(|g| g.step_ns % 1_000_000_000 != 0 || !(1..=86_400).contains(&(g.step_ns / 1_000_000_000)))
         {
             false
         } else {
             let previous = std::mem::replace(&mut self.timeline.view_name, name.to_owned());
+            let old_grid = std::mem::replace(&mut self.timeline.route_grid, grid);
             let ok = self.view_command(match order {
                 DurationOrder::Longest => "chain_run",
                 DurationOrder::Shortest => "chain_shortest",
             });
             if !ok {
                 self.timeline.view_name = previous;
+                self.timeline.route_grid = old_grid;
             }
             ok
         };
         function_result(
-            "ui::StkApp::open_chain_with_order",
-            || json!({"input":{"name_bytes":name.len(),"order":format!("{order:?}")},"output":{"submitted":submitted},"error":!submitted}),
+            "ui::StkApp::open_chain_with_grid",
+            || json!({"input":{"name_bytes":name.len(),"order":format!("{order:?}"),"step_ns":grid.map(|g|g.step_ns.to_string()),"edges":grid.map(|g|g.include_edges)},"output":{"submitted":submitted},"error":!submitted}),
         );
         submitted
     }
@@ -199,13 +258,30 @@ impl StkApp {
                     self.timeline.view_name.clear();
                     self.timeline.view_status = self.language.t("Save the project to keep changes").into();
                 }
-                "replay" | "chain_run" | "chain_shortest" => {
+                "replay" | "chain_run" | "chain_shortest" | "chain_grid" | "chain_edges" => {
                     let (job, order) = if action == "replay" {
                         (e.start_analysis("timeline.compute", params)?, None)
                     } else {
-                        let (order, mode) =
-                            if action == "chain_shortest" { (DurationOrder::Shortest, "shortest") } else { (DurationOrder::Longest, "longest") };
-                        (e.start_analysis("chain.access", json!({"name":name,"durationOrder":mode}))?, Some(order))
+                        let mut grid = self.timeline.route_grid;
+                        if action == "chain_grid" {
+                            grid = grid.is_none().then_some(StrandGrid { step_ns: 60_000_000_000, include_edges: false });
+                        } else if action == "chain_edges" {
+                            let g = grid.as_mut().ok_or(EngineError::StaleAnalysis)?;
+                            g.include_edges = !g.include_edges;
+                        }
+                        let order = match action {
+                            "chain_run" => DurationOrder::Longest,
+                            "chain_shortest" => DurationOrder::Shortest,
+                            _ => self.timeline.layers.chain.as_ref().filter(|s| s.name == name).map_or(DurationOrder::Longest, |s| s.route.order),
+                        };
+                        let mut p = json!({"name":name,"durationOrder":if order==DurationOrder::Longest{"longest"}else{"shortest"}});
+                        if let Some(g) = grid {
+                            p["sampleStepNs"] = json!(g.step_ns.to_string());
+                            p["includeStrandEdges"] = json!(g.include_edges);
+                        }
+                        let job = e.start_analysis("chain.access", p)?;
+                        self.timeline.route_grid = grid;
+                        (job, Some((order, grid)))
                     };
                     self.panel_analysis = Some(PanelAnalysis { job, intent: AnalysisIntent::Timeline { name, order }, stopping: None });
                     self.timeline.view_status.clear();
@@ -215,7 +291,7 @@ impl StkApp {
             Ok(())
         })();
         function_result("ui::timeline::view_command", || {
-            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_shortest":action=="chain_shortest","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
+            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_shortest":action=="chain_shortest","grid_toggle":action=="chain_grid","edge_toggle":action=="chain_edges","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
             "output":{"pending":self.panel_analysis.is_some(),"dirty":self.dirty,"open":self.timeline.views_open},"error":result.is_err()})
         });
         if let Err(error) = result {
@@ -227,7 +303,7 @@ impl StkApp {
 
     /// Recheck under the publish lock. A remote edit can arrive between the
     /// mailbox poll and this call. No row from a failed batch is installed.
-    pub(crate) fn finish_timeline_view(&mut self, result: Result<(serde_json::Value, SceneRevision), EngineError>, order: Option<DurationOrder>) {
+    pub(crate) fn finish_timeline_view(&mut self, result: Result<(serde_json::Value, SceneRevision), EngineError>, order: Option<ChainRequest>) {
         let name_bytes = self.timeline.view_name.len();
         let applied = (|| {
             let (mut value, revision) = result?;
@@ -239,11 +315,14 @@ impl StkApp {
             if e.scene_revision().as_ref() != Some(&revision) || value.get("chain").is_some() != order.is_some() {
                 return Err(EngineError::StaleAnalysis);
             }
-            let view = if let Some(order) = order {
+            let view = if let Some((order, grid)) = order {
+                if self.timeline.route_grid != grid {
+                    return Err(EngineError::StaleAnalysis);
+                }
                 let Some(stkcraft_scenario::ObjectRef::Chain(c)) = scene.object(&self.timeline.view_name) else {
                     return Err(EngineError::StaleAnalysis);
                 };
-                let route = stkcraft_engine::intervals::checked_chain_route(c, &value, order)?;
+                let route = stkcraft_engine::intervals::checked_chain_analysis(c, &value, order, grid)?;
                 let node = |id| scene.object_by_id(id).map(|o| o.name().to_owned()).ok_or(EngineError::StaleAnalysis);
                 let mut paths = Vec::new();
                 for path in c.definition.strands()? {

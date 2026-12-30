@@ -11,6 +11,12 @@
 	Longest remaining path	Longest remaining path
 	Shortest remaining path	Shortest remaining path
 	Handovers	Handovers
+	Sample path selection	Sample path selection
+	Include path boundaries	Include path boundaries
+	Path sample step	Path sample step
+	Sampled path	Sampled path
+	Missed	Missed
+	Expired selection	Expired selection
 	Constellation	Constellation
 	Constellations	Constellations
 	Members	Members

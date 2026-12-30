@@ -29,6 +29,8 @@ pub const TRANSITION_PROOF_SHA256: &str = "721d4d10711a087ae982797ec5cd7fbaa824b
 pub const CHAIN_PROOF_SHA256: &str = "9b094c3492a66388b29006fa583b78d7b3c541cee34de98834bad55d7faad5c9";
 /// Dominance of furthest-end routing for a supplied family of valid strand intervals.
 pub const ROUTING_PROOF_SHA256: &str = "a021afee90c1f818dfb25e978e56bb68d12dca8be46ceb1196a64f0157c1b38b";
+/// Availability in a half-open sample cell with all supplied window edges included.
+pub const SAMPLING_PROOF_SHA256: &str = "7b0b353977ac712cce6058a5dc1522175bd91bd3039dec3b0b72bf10cc9dd26b";
 
 pub mod binary64;
 pub mod evidence;

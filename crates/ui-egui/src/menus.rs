@@ -58,6 +58,8 @@ pub fn navigation_commands(language: crate::Language) -> Vec<(String, String, St
         ("ui.timeline.chain_save", "Save chain"),
         ("ui.timeline.chain_run", "Longest remaining path"),
         ("ui.timeline.chain_shortest", "Shortest remaining path"),
+        ("ui.timeline.chain_grid", "Sample path selection"),
+        ("ui.timeline.chain_edges", "Include path boundaries"),
         ("ui.timeline.save", "Save view"),
         ("ui.timeline.delete", "Delete view"),
         ("ui.timeline.replay", "Recompute view"),

@@ -17,9 +17,9 @@
 
 [![Constellation inspector with two ground stations selected beside the scene tree and Earth orbits](../screenshots/en-constellation.png)](../screenshots/en-constellation.png)
 
-**Multi-hop access** Pin directed line-of-sight tracks in the timeline, enter a name and choose **Save chain**. Use the adjacent icons to pick the longest or shortest remaining window. Blue shows when at least one complete route is available. The last row shows the selected route. Hover over a segment for its candidate ranking.
+**Multi-hop access** Pin directed line-of-sight tracks in the timeline, enter a name and choose **Save chain**. Pick the longest or shortest remaining window, then use the clock to enable sampling. The blue row shows end-to-end service. The next two rows compare selections at window boundaries and sample times. Red hatching marks a selection displayed after its window expired.
 
-[![The shortest policy starts on ISS, switches to GPS BIIR-5 and reconnects via ISS after a gap](../screenshots/en-chain.png)](../screenshots/en-chain.png)
+[![Four directed links above complete access, the shortest remaining path and a 300-second sampled display with hatched expired selections](../screenshots/en-chain.png)](../screenshots/en-chain.png)
 
 | Ground tracks | Saturn system |
 | :--- | :--- |
@@ -28,6 +28,8 @@
 | [![Goldstone to ISS constraints, window times and durations](../screenshots/en-access.png)](../screenshots/en-access.png) | [![ISS orbit preview showing ICRF coordinates in kilometres against elapsed TAI minutes](../screenshots/en-orbit-report.png)](../screenshots/en-orbit-report.png) |
 
 West and East are synthetic ground stations at 30° N, height 0 km, at 10° E and 11° E respectively. The example runs from 96 to 210 TAI minutes after the epoch, starting when both relays are available to show a handover. The shortest policy switches once and the longest never switches. Both cover the same duration. Reconnecting after a gap does not count as a handover.
+
+The 300-second step makes the sampling effect visible. Choose **Include path boundaries** beside the step to increase the sample count from 23 to 27. Both missed coverage and expired display fall to zero in this example. The orbital model and the one-second link solver tolerance are unchanged.
 
 Select any image for the full resolution. These desktop captures use the demo scenario with historical orbital elements. The constellation and chain views show the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
 

@@ -10,6 +10,12 @@
 	Longest remaining path	Mayor tiempo restante
 	Shortest remaining path	Menor tiempo restante
 	Handovers	Cambios de ruta
+	Sample path selection	Muestrear la selección de ruta
+	Include path boundaries	Incluir límites de las rutas
+	Path sample step	Paso de muestreo de rutas
+	Sampled path	Ruta muestreada
+	Missed	Omitido
+	Expired selection	Selección caducada
 	Constellation	Constelación
 	Constellations	Constelaciones
 	Members	Miembros

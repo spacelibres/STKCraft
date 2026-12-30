@@ -8,7 +8,7 @@ use stkcraft_time::TimeSpan;
 use stkcraft_trace::{function_result, json};
 
 mod routing;
-pub use routing::{DurationOrder, DurationRoute, RouteStep, route_by_duration};
+pub use routing::{DurationOrder, DurationRoute, RouteStep, SampledRoute, StrandGrid, StrandSample, analyze_duration, route_by_duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {

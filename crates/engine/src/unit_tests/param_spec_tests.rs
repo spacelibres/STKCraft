@@ -600,6 +600,7 @@ fn object_accessors_trace_each_result_without_display_names() {
 #[test]
 fn chain_traces_distinguish_failures_without_names() {
     let mut e = sample();
+    e.execute("scenario.set", &json!({"startMinutes":96,"stopMinutes":106})).unwrap();
     let s = e.require_scenario().unwrap();
     let (a, b) = (s.object(ISS).unwrap().id(), s.object(GPS).unwrap().id());
     let name = "PrivateRelay";
@@ -610,9 +611,19 @@ fn chain_traces_distinguish_failures_without_names() {
         e.execute("chain.set", &edit).unwrap();
         assert!(e.execute("chain.set", &json!({"name":name,"definition":null})).is_err());
         let mut reply = e.execute("chain.access", &json!({"name":name,"durationOrder":"longest"})).unwrap();
+        let mut sampled = e.execute("chain.access", &json!({"name":name,"durationOrder":"longest","sampleStepNs":"60000000000"})).unwrap();
         let ObjectRef::Chain(chain) = e.require_scenario().unwrap().object(name).unwrap() else { panic!("missing chain") };
         use crate::intervals::{DurationOrder, checked_chain_route};
         checked_chain_route(chain, &reply, DurationOrder::Longest).unwrap();
+        use crate::intervals::{StrandGrid, checked_chain_analysis};
+        let grid = StrandGrid { step_ns: 60_000_000_000, include_edges: false };
+        checked_chain_analysis(chain, &sampled, DurationOrder::Longest, Some(grid)).unwrap();
+        assert!(checked_chain_route(chain, &sampled, DurationOrder::Longest).is_err());
+        assert!(checked_chain_analysis(chain, &sampled, DurationOrder::Longest, Some(StrandGrid { include_edges: true, ..grid })).is_err());
+        sampled["chain"]["sampling"]["samples"][0]["segmentNumber"] = json!(999);
+        assert!(checked_chain_analysis(chain, &sampled, DurationOrder::Longest, Some(grid)).is_err());
+        assert!(checked_chain_analysis(chain, &sampled, DurationOrder::Longest, Some(StrandGrid { step_ns: 0, ..grid })).is_err());
+        stkcraft_report::intervals::route_by_duration((0., 1.), &[&[]], DurationOrder::Longest).unwrap();
         assert!(stkcraft_report::intervals::route_by_duration((0., 1.), &[], DurationOrder::Longest).is_err());
         let total = reply["chain"]["routing"]["totalNs"].take();
         reply["chain"]["routing"]["totalNs"] = json!("forged");
@@ -635,6 +646,9 @@ fn chain_traces_distinguish_failures_without_names() {
         "engine::cmd_chain_access",
         "engine::intervals::project_chain",
         "engine::intervals::checked_chain_route",
+        "engine::intervals::checked_chain_analysis",
+        "report::intervals::analyze_duration",
+        "report::intervals::sampling::evaluate",
         "report::intervals::route_by_duration",
     ] {
         let events = log.iter().filter(|e| e["function"] == id).collect::<Vec<_>>();
@@ -643,6 +657,7 @@ fn chain_traces_distinguish_failures_without_names() {
         assert!(!serde_json::to_string(&events).unwrap().contains(name));
     }
     assert!(log.iter().any(|v| v["function"] == "engine::intervals::routing_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
+    assert!(log.iter().any(|v| v["function"] == "engine::intervals::sampling_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
 }
 
 #[test]

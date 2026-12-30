@@ -82,7 +82,7 @@ These are not shipped assets, but they need a licence note all the same.
 
 ## README screenshots
 
-The following images are unmodified window captures from the native STKCraft demo in Simplified Chinese and English. The two constellation views use build 0.1.141 with the demo stations selected by a local capture harness and the default zero EOP warning visible. The chain views use build 0.1.146 with a local Rust harness, synthetic West and East facilities, GPS BIIR-5, ISS and the same zero EOP warning. Other views use build 0.1.116 with IERS Bulletin A predictions for 2026-11-08. All use the supplied historical elements. No project files, private accounts, credentials or external application windows appear. The images illustrate the user interface. They do not certify model accuracy.
+The following images are unmodified window captures from the native STKCraft demo in Simplified Chinese and English. The two constellation views use build 0.1.141 with the demo stations selected by a local capture harness and the default zero EOP warning visible. The chain views use build 0.1.147 with a local Rust harness, synthetic West and East facilities, GPS BIIR-5, ISS and the same zero EOP warning. Other views use build 0.1.116 with IERS Bulletin A predictions for 2026-11-08. All use the supplied historical elements. No project files, private accounts, credentials or external application windows appear. The images illustrate the user interface. They do not certify model accuracy.
 
 The interface is original project work with the icon credits above. The globe, map, background and Saturn views incorporate the [Solar System Scope textures](https://www.solarsystemscope.com/textures/) credited above, projected and shaded by the renderer under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The optional monochrome mark appears in the running application for product identification. The captures grant no separate trademark rights and do not package a logo master.
 
@@ -90,8 +90,8 @@ The interface is original project work with the icon credits above. The globe, m
 |---|---|---|---|---|
 | `docs/screenshots/zh-constellation.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Constellation members (Chinese) |
 | `docs/screenshots/en-constellation.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Constellation members (English) |
-| `docs/screenshots/zh-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and duration routing (Chinese) |
-| `docs/screenshots/en-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and duration routing (English) |
+| `docs/screenshots/zh-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and sampled duration routing (Chinese) |
+| `docs/screenshots/en-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and sampled duration routing (English) |
 | `docs/screenshots/zh-earth.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Earth and ISS |
 | `docs/screenshots/zh-timeline.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Station passes |
 | `docs/screenshots/zh-ground-track.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Ground tracks |

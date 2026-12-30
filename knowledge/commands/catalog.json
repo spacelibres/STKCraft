@@ -1107,12 +1107,20 @@
           ],
           "type": "string"
         },
+        "includeStrandEdges": {
+          "description": "Add all complete strand window endpoints inside the half-open range. Requires sampleStepNs. Defaults to false.",
+          "type": "boolean"
+        },
         "includeTransitions": {
           "description": "Include event evidence for the underlying directed connections.",
           "type": "boolean"
         },
         "name": {
           "description": "Name of a stored chain in the active scenario.",
+          "type": "string"
+        },
+        "sampleStepNs": {
+          "description": "With durationOrder, sample from the analysis start. Positive canonical decimal u64 nanoseconds. Up to 20000 unique instants including edges.",
           "type": "string"
         }
       },

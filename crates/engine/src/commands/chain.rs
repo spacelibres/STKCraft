@@ -48,9 +48,22 @@ pub(crate) fn cmd_chain_access(engine: &mut Engine, params: &Value) -> Result<Va
             Some(Value::String(v)) if v == "shortest" => Some(intervals::DurationOrder::Shortest),
             _ => return Err(invalid_params("durationOrder must be longest or shortest")),
         };
+        let grid = match params.get("sampleStepNs") {
+            Some(raw) if order.is_some() => {
+                let step_ns = raw
+                    .as_str()
+                    .filter(|s| s.len() <= 20 && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .ok_or_else(|| invalid_params("sampleStepNs must be a positive canonical u64 decimal string"))?;
+                Some(intervals::StrandGrid { step_ns, include_edges: optional_bool(params, "includeStrandEdges", false)? })
+            }
+            Some(_) => return Err(invalid_params("sampleStepNs requires durationOrder")),
+            None if params.get("includeStrandEdges").is_some() => return Err(invalid_params("includeStrandEdges requires sampleStepNs")),
+            None => None,
+        };
         let query = json!({"name":name,"includeTransitions":optional_bool(params,"includeTransitions",false)?});
         let mut output = super::timeline::compute_timeline(engine, &query, Some(view))?;
-        let (chain, _) = intervals::project_chain(id, &graph, &output, order)?;
+        let (chain, _) = intervals::project_chain(id, &graph, &output, order, grid)?;
         output["chain"] = chain;
         stkcraft_compute_api::remote::encode(&output, stkcraft_compute_api::MAX_RESPONSE_BYTES)
             .map_err(|_| invalid_params("chain result exceeds response budget"))?;
@@ -58,7 +71,7 @@ pub(crate) fn cmd_chain_access(engine: &mut Engine, params: &Value) -> Result<Va
     })();
     function_result("engine::cmd_chain_access", || {
         json!({
-            "input":{"object_id":chain_id,"source":"timeline.compute","frame":"ECEF","time_scale":"TAI"},
+            "input":{"object_id":chain_id,"source":"timeline.compute","frame":"ECEF","time_scale":"TAI","sampled":params.get("sampleStepNs").is_some(),"edges":params.get("includeStrandEdges").and_then(Value::as_bool)},
             "output":{"context_sha256":result.as_ref().ok().and_then(|v|v.pointer("/chain/contextSha256")),"complete_ns":result.as_ref().ok().and_then(|v|v.pointer("/chain/complete/totalNs"))},
             "error":result.as_ref().err().map(error_class)
         })

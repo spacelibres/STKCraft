@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.147] - 2026-12-30
+
+### Changes
+
+- P2eu · 2026-12-30 · F15 / H4 · Add optional fixed-step sampling to duration routing, with a choice to insert every strand boundary. Report expired display time and missed coverage separately. Give the scene model warning a contrasting surface in both themes.
+
+### Migration
+
+- P2eu · Omit sampleStepNs to keep the 0.1.146 response. With durationOrder set, supply a positive decimal nanosecond string and optionally includeStrandEdges. Project storage and hosted permissions are unchanged. Rust literals and exhaustive patterns for DurationRoute need its new sampling field.
+
+### Validation
+
+- P2eu · Reproduced rejection of the new parameters in 0.1.146. Verified 4096 masks, both policies, optional edge replay, the pinned ISS MCP task, both themes and the scoped Lean cell lemma with axiom audit.
+
+### Limitations
+
+- P2eu · The sample grid begins at the analysis start. It operates on solved windows and cannot recover an event missed by the link solver. Event accuracy and STK comparisons remain unverified.
+
 ## [0.1.146] - 2026-12-30
 
 ### Changes

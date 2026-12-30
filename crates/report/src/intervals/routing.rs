@@ -1,7 +1,10 @@
 //! Duration routing over complete strand windows. See Ansys STK 13,
 //! Strand Analysis, Duration (https://help.agi.com/stk/Content/chains/chain_optimalpath.htm).
-//! Decisions are made at exact solved boundaries, without resampling.
+//! Preserve the exact schedule even when requesting a sampled display.
 use super::*;
+
+mod sampling;
+pub use sampling::{SampledRoute, StrandGrid, StrandSample};
 
 /// Rank the remaining part of the current window at the decision epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,8 @@ pub struct DurationRoute {
     pub service: Series,
     pub steps: Vec<RouteStep>,
     pub handovers: usize,
+    /// Optional sample-and-hold display. Never substitute its spans for service.
+    pub sampling: Option<SampledRoute>,
 }
 
 /// Hold each selected strand to loss of access. A newly available strand
@@ -40,6 +45,25 @@ pub struct DurationRoute {
 /// steps on each connected component (Stkcraft.duration_routing). This
 /// statement assumes the supplied access windows and instantaneous switches.
 pub fn route_by_duration(range: (f64, f64), strands: &[&[(f64, f64)]], order: DurationOrder) -> Result<DurationRoute, ReportError> {
+    let result = analyze_duration(range, strands, order, None);
+    function_result("report::intervals::route_by_duration", || {
+        json!({
+            "input":{"range_min":[range.0,range.1],"time_scale":"TAI","strands":strands.len(),"order":format!("{order:?}")},
+            "output":result.as_ref().ok().map(|r|json!({"segments":r.steps.len(),"handovers":r.handovers,"total_ns":r.service.total_ns.to_string()})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+/// Evaluate the boundary schedule and optional sample-and-hold schedule on
+/// the same validated inputs. The grid origin is the analysis range start.
+pub fn analyze_duration(
+    range: (f64, f64),
+    strands: &[&[(f64, f64)]],
+    order: DurationOrder,
+    grid: Option<StrandGrid>,
+) -> Result<DurationRoute, ReportError> {
     let result = (|| {
         // The sweep checks finite endpoints, ordering, total window budget
         // and collisions at the common nanosecond resolution before copying.
@@ -52,7 +76,26 @@ pub fn route_by_duration(range: (f64, f64), strands: &[&[(f64, f64)]], order: Du
             inputs.push(Series::from_windows(strand.to_vec())?);
         }
         let invalid = || ReportError::InvalidRequest("inconsistent duration routing partition");
-        let mut positions = vec![0usize; inputs.len()];
+        // A single ranking rule applies to decisions at boundaries and at
+        // samples. A newly opened window cannot prolong an earlier one.
+        let rank = |now: i128| {
+            let mut live = Vec::with_capacity(inputs.len());
+            for (i, series) in inputs.iter().enumerate() {
+                let index = series.spans.partition_point(|w| w.end_ns <= now);
+                if let Some(w) = series.spans.get(index).filter(|w| w.start_ns <= now) {
+                    live.push((i, index, w.end_ns));
+                }
+            }
+            // Compare signed end ticks directly, avoiding a difference overflow.
+            live.sort_unstable_by(|a, b| {
+                match order {
+                    DurationOrder::Longest => b.2.cmp(&a.2),
+                    DurationOrder::Shortest => a.2.cmp(&b.2),
+                }
+                .then_with(|| a.0.cmp(&b.0))
+            });
+            live
+        };
         let mut steps = Vec::new();
         let mut windows = Vec::new();
         let mut handovers = 0;
@@ -64,24 +107,7 @@ pub fn route_by_duration(range: (f64, f64), strands: &[&[(f64, f64)]], order: Du
                 if steps.len() >= MAX_PINNED_INTERVALS {
                     return Err(ReportError::TooManyRows);
                 }
-                let mut live = Vec::with_capacity(inputs.len());
-                for (i, (series, index)) in inputs.iter().zip(&mut positions).enumerate() {
-                    while series.spans.get(*index).is_some_and(|w| w.end_ns <= now) {
-                        *index += 1;
-                    }
-                    if let Some(w) = series.spans.get(*index).filter(|w| w.start_ns <= now) {
-                        live.push((i, *index, w.end_ns));
-                    }
-                }
-                // All candidates share the same start. Compare signed ends
-                // directly so subtraction or negation cannot overflow.
-                live.sort_unstable_by(|a, b| {
-                    match order {
-                        DurationOrder::Longest => b.2.cmp(&a.2),
-                        DurationOrder::Shortest => a.2.cmp(&b.2),
-                    }
-                    .then_with(|| a.0.cmp(&b.0))
-                });
+                let live = rank(now);
                 let &(strand, window, end) = live.first().ok_or_else(invalid)?;
                 if end <= now || end > whole.end_ns {
                     return Err(invalid());
@@ -98,11 +124,12 @@ pub fn route_by_duration(range: (f64, f64), strands: &[&[(f64, f64)]], order: Du
         if service.total_ns != coverage.any.total_ns || service.windows.len() != steps.len() {
             return Err(invalid());
         }
-        Ok(DurationRoute { order, coverage, service, steps, handovers })
+        let sampling = grid.map(|g| sampling::evaluate(g, &coverage, &inputs, order, rank)).transpose()?;
+        Ok(DurationRoute { order, coverage, service, steps, handovers, sampling })
     })();
-    function_result("report::intervals::route_by_duration", || {
+    function_result("report::intervals::analyze_duration", || {
         json!({
-            "input":{"range_min":[range.0,range.1],"time_scale":"TAI","strands":strands.len(),"order":format!("{order:?}")},
+            "input":{"range_min":[range.0,range.1],"time_scale":"TAI","strands":strands.len(),"order":format!("{order:?}"),"sample_step_ns":grid.map(|g|g.step_ns.to_string()),"edges":grid.map(|g|g.include_edges)},
             "output":result.as_ref().ok().map(|r|json!({"segments":r.steps.len(),"handovers":r.handovers,"total_ns":r.service.total_ns.to_string()})),
             "error":result.as_ref().err().map(error_class)
         })

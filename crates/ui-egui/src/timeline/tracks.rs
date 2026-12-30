@@ -139,6 +139,19 @@ pub(super) fn tracks(
             visible: !layers.solo,
             color: t.interval_active,
         });
+        if let Some(view) = &summary.route.sampling {
+            rows.push(Row {
+                pin: None,
+                name: format!("{} · {} s", lang.t("Sampled path"), view.grid.step_ns / 1_000_000_000),
+                filters: Default::default(),
+                view: duration::Projection::new(None, &view.windows, &view.spans),
+                spans: &view.spans,
+                constraints: &[],
+                derived: None,
+                visible: !layers.solo,
+                color: t.interval_active,
+            });
+        }
         i
     });
     if let Some(report) = &layers.comparison {
@@ -405,7 +418,8 @@ pub(super) fn tracks(
     let mut connectors = 0usize;
     let (mut active_clips, mut duration_labels) = (0usize, 0usize);
     for (i, row) in rows.iter().enumerate() {
-        let routing = chain_index.is_some_and(|first| i == first + 1);
+        let sampled = layers.chain.as_ref().and_then(|s| s.route.sampling.as_ref()).filter(|_| chain_index.is_some_and(|first| i == first + 2));
+        let routing = chain_index.is_some_and(|first| i == first + 1) || sampled.is_some();
         let chain = chain_index == Some(i) || routing;
         let derived = chain || row.derived.is_some();
         let gap = if i >= after_sources { schedule_rows } else { 0 };
@@ -444,7 +458,9 @@ pub(super) fn tracks(
             painter.hline(rect.x_range(), if source < dest { row_rect.bottom() } else { row_rect.top() }, Stroke::new(2.0, t.interval));
         }
         painter.hline(rect.x_range(), row_rect.top(), Stroke::new(1.0, tint(0.18)));
-        if routing {
+        if sampled.is_some() {
+            icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Time, t.track_text);
+        } else if routing {
             icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Schedule, t.track_text);
         } else if chain {
             icons::paint(&painter, Rect::from_center_size(pos2(rect.left() + 15., y), vec2(16., 16.)), Icon::Link, t.track_text);
@@ -602,6 +618,22 @@ pub(super) fn tracks(
                 first += group.numbers.len();
             }
         }
+        if let Some(view) = sampled {
+            // Thin out only the decorative tick marks at overview zoom.
+            // Samples in the report and the held segments remain untouched.
+            let mut last = f32::NEG_INFINITY;
+            for sample in &view.samples {
+                let f = fraction(sample.offset_ns as f64 / 60e9);
+                if !(start..stop).contains(&f) {
+                    continue;
+                }
+                let at = x(f);
+                if at - last >= 4. {
+                    painter.vline(at, y + h * 0.34..=y + h * 0.46, Stroke::new(1., if sample.edge { t.track_text } else { tint(0.5) }));
+                    last = at;
+                }
+            }
+        }
         // A union or its complement may exceed the per-solve 10,000-bar
         // renderer budget. Project bounded slices on the same full axis.
         for (chunk, part) in windows.chunks(10_000).enumerate() {
@@ -633,19 +665,45 @@ pub(super) fn tracks(
                 } else {
                     Stroke::NONE
                 };
-                let step = layers.chain.as_ref().filter(|_| routing).and_then(|summary| summary.route.steps.get(index));
+                let step = match sampled {
+                    Some(view) => view.steps.get(index),
+                    None => layers.chain.as_ref().filter(|_| routing).and_then(|summary| summary.route.steps.get(index)),
+                };
                 let color = step.and_then(|s| t.tracks.get(s.strand)).copied().unwrap_or(row.color);
                 painter.rect(clip, 2., color, outline, egui::StrokeKind::Inside);
+                let expires = sampled.and_then(|s| s.valid_until_ns.get(index)).copied().filter(|end| *end < span.end_ns);
+                if let Some(end) = expires {
+                    let expiry = fraction(end as f64 / 60e9);
+                    if expiry < stop {
+                        let tail = Rect::from_min_max(pos2(x(expiry).max(l).min(r), clip.top()), clip.right_bottom());
+                        painter.rect_filled(tail, 0., t.danger);
+                        // Diagonal stripes distinguish expired selections even
+                        // when the selected path itself uses the warning hue.
+                        let stripes = painter.with_clip_rect(tail);
+                        for n in 0..2048 {
+                            let at = tail.left() + 6. * n as f32;
+                            if at > tail.right() + tail.height() {
+                                break;
+                            }
+                            stripes.line_segment(
+                                [pos2(at, tail.top()), pos2(at - tail.height(), tail.bottom())],
+                                Stroke::new(1., t.track.gamma_multiply(0.7)),
+                            );
+                        }
+                    }
+                }
                 if step.is_some_and(|s| s.handover) && bar.left >= start {
                     painter.vline(l, clip.y_range(), Stroke::new(1.5, t.track));
                 }
-                if clip.width() > 38. || routing && clip.width() > 23. {
+                // Never put a path label or a duration on the expired hatch.
+                let caption_width = expires.map_or(clip.width(), |end| x(fraction(end as f64 / 60e9)) - l);
+                if caption_width > 38. || routing && caption_width > 23. {
                     let text = painter.with_clip_rect(clip);
                     let number = step.map_or_else(|| format!("#{}", index + 1), |s| format!("P{}", s.strand + 1));
                     let label = text.text(pos2(l + 5., y), Align2::LEFT_CENTER, number, FontId::monospace(11.), t.clip_ink);
                     // Duration is based on the solved endpoints, even when a
                     // zoomed viewport shows only part of the clip.
-                    if r - label.right() > 53. {
+                    if expires.is_none() && r - label.right() > 53. {
                         let caption = if seconds >= 1. {
                             format!("{seconds:.1} s")
                         } else if seconds >= 0.001 {
@@ -689,7 +747,20 @@ pub(super) fn tracks(
                         if let Some((step, summary)) = step.zip(layers.chain.as_ref())
                             && let Some(text) = &mut tip
                         {
-                            for (position, &id) in step.ranked.iter().enumerate() {
+                            if let Some(end) = expires {
+                                text.push_str(&format!("\n{} · {} ns", lang.t("Expired selection"), span.end_ns.abs_diff(end)));
+                            }
+                            let mut ranked = &step.ranked;
+                            if let Some(view) = sampled
+                                && let Some(minute) = axis.minute_at(start + norm(p) * (stop - start))
+                            {
+                                let count = view.samples.partition_point(|s| s.offset_ns as f64 / 60e9 <= minute);
+                                if let Some(s) = count.checked_sub(1).and_then(|n| view.samples.get(n)).filter(|s| s.step == Some(index)) {
+                                    text.push_str(&format!("\nP{} · {} ns · TAI", step.strand + 1, s.offset_ns));
+                                    ranked = &s.ranked;
+                                }
+                            }
+                            for (position, &id) in ranked.iter().enumerate() {
                                 if let Some(path) = summary.paths.get(id) {
                                     let selected = position + 1;
                                     text.push_str(&format!("\n{selected}. P{}  {path}", id + 1));
@@ -804,7 +875,7 @@ pub(super) fn tracks(
     }
     stkcraft_trace::function_result("ui::timeline::tracks", || {
         json!({"input":{"range_minutes":axis.range,"minutes":minutes,"time_scale":"TAI","tracks":rows.len(),"duration_filter":layers.duration.applied.is_some(),"daily_eop":daily,"rotation":scene.earth_rotation().model(),"width_pt":rect.width()},
-            "output":{"route_steps":layers.chain.as_ref().map(|s|s.route.steps.len()),"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
+            "output":{"samples":layers.chain.as_ref().and_then(|s|s.route.sampling.as_ref()).map(|s|s.samples.len()),"route_steps":layers.chain.as_ref().map(|s|s.route.steps.len()),"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
     });
     Edit { jump, mark, toggle, solo, reorder, picked, detail, schedule_index }
 }
