@@ -2324,3 +2324,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Preserve the existing duration response. Build a bounded TAI grid with an optional union of solved strand edges.
 2. Test discrete choices and hold times across all three-path, four-tick masks. Check the Lean cell lemma and compare edge replay with the boundary schedule.
 3. Display sampled and exact lanes together. Check light and dark contrast, read-only MCP, localized captures and rejection by hosted project sessions.
+
+### P2ev · F15 / H4 · Chain graphics
+
+1. Reproduce the mismatch between a focused link and a selected route. Bind frames to checked complete strands on the TAI timeline.
+2. Reuse one link set for 3D, the ground map and PNG export. Check handovers, expiration, hidden endpoints, row order, shared links and stale revisions.
+3. Audit the interval lemma, compare the Rust consumer with local MCP, inspect both themes and verify that hosted tools retain their existing permissions.

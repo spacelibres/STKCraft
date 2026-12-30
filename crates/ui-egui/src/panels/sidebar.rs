@@ -391,10 +391,18 @@ impl StkApp {
         }
         match object {
             ObjectRef::Chain(chain) => {
+                let highlights = self.chain_highlights(&engine, &chain.name);
                 let endpoint = |id| scenario.object_by_id(id).map_or("—", |o| o.name());
                 for (i, link) in chain.definition.connections.iter().enumerate() {
                     let title = format!("{:02}  {} → {}", i + 1, endpoint(link.from_id), endpoint(link.to_id));
-                    ui.add(egui::Label::new(&title).truncate()).on_hover_text(title);
+                    let active = highlights.iter().find(|(ids, _)| *ids == (link.from_id, link.to_id));
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 16.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let (slot, _) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+                        if let Some((_, color)) = active {
+                            icons::paint(ui.painter(), slot, Icon::Link, *color);
+                        }
+                        ui.add(egui::Label::new(&title).truncate()).on_hover_text(title);
+                    });
                 }
                 if icons::button(ui, Icon::Link, 18., lang.t("Compute chain")).clicked() {
                     let name = chain.name.clone();

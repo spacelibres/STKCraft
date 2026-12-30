@@ -1335,6 +1335,86 @@ fn timeline_palette_opens_the_editor_instead_of_submitting_empty_parameters() {
 }
 
 #[test]
+fn chain_canvas_does_not_substitute_the_selected_leg_for_the_routed_path() {
+    let (mut app, ctx) = fixture();
+    let shared = app.engine.clone();
+    {
+        let mut e = shared.lock().unwrap();
+        e.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+        for (name, lon) in [("West", 10.), ("East", 11.)] {
+            e.execute("object.create.facility", &json!({"name":name,"body":"earth","lat":30.,"lon":lon,"height":0.})).unwrap();
+        }
+        e.execute("scenario.set", &json!({"startMinutes":96.,"stopMinutes":210.})).unwrap();
+        let id = |name| e.require_scenario().unwrap().object(name).unwrap().id();
+        let (a, b, c, d) = (id("West"), id("ISS (ZARYA)"), id("East"), id("GPS BIIR-5"));
+        let links = [(a, b), (b, c), (a, d), (d, c)].map(|(from, to)| json!({"fromId":from,"toId":to,"filters":{"los":true}}));
+        e.execute("object.create.chain", &json!({"name":"Relay","definition":{"startId":a,"endId":c,"connections":links}})).unwrap();
+        e.minutes = 96.;
+    }
+    use stkcraft_engine::intervals::{DurationOrder, StrandGrid};
+    let grid = StrandGrid { step_ns: 300_000_000_000, include_edges: false };
+    assert!(app.open_chain_with_grid("Relay", DurationOrder::Longest, Some(grid)));
+    crate::tests::finish_panel_analysis(&mut app);
+    let e = shared.lock().unwrap();
+    assert_eq!(app.selected.as_deref(), Some("Relay"));
+    assert!(app.active_access(&e).is_none(), "the pinned ISS leg is not the selected GPS path");
+    drop(e);
+    let check = |app: &StkApp, minutes: f64, expected: &[(&str, &str)]| {
+        let mut e = shared.lock().unwrap();
+        e.minutes = minutes;
+        let s = e.require_scenario().unwrap();
+        let options = app.view_scene_options(&e, None);
+        let mut world = app.export_world(&e, None, s, &options).unwrap();
+        let before = world.paths.len();
+        assert_eq!(app.apply_chain_3d(&e, &mut world), expected.len(), "offset {minutes}");
+        let live = app.world_for_view(&e).unwrap();
+        assert_eq!(live.paths.len(), world.paths.len());
+        let map = app.export_map_scene(&e, None, s, &options, (960, 480));
+        let anchor = |name| {
+            let id = s.object(name).unwrap().id();
+            let p = map.map_anchors.iter().find(|p| p.object_id == id).unwrap();
+            (p.x, p.y)
+        };
+        for (i, &(a, b)) in expected.iter().enumerate() {
+            let point = |id| world.objects.iter().find(|o| o.id == id).unwrap().position;
+            let points = [point(a), point(b)];
+            assert_eq!(world.paths[before + i].points, points);
+            assert_eq!(live.paths[before + i].points, points);
+            assert!(map.lines.iter().any(|line| line.points == [anchor(a), anchor(b)]));
+        }
+    };
+    let gps = [("West", "GPS BIIR-5"), ("GPS BIIR-5", "East")];
+    let iss = [("West", "ISS (ZARYA)"), ("ISS (ZARYA)", "East")];
+    check(&app, 96., &gps);
+    // Click the actual derived lane header. The cursor and graph order stay fixed.
+    let area = frame(&mut app, &ctx, vec![]);
+    let pos = area.position("Chain · Relay");
+    click(&mut app, &ctx, pos);
+    assert_eq!(shared.lock().unwrap().minutes, 96.);
+    check(&app, 96., &[iss[0], iss[1], gps[0], gps[1]]);
+    app.run_command("ui.timeline.down");
+    app.run_command("ui.timeline.visibility");
+    check(&app, 96., &[iss[1], gps[0], gps[1]]);
+    app.run_command("ui.timeline.visibility");
+    app.hidden.insert("GPS BIIR-5".to_owned());
+    check(&app, 96., &iss);
+    app.hidden.clear();
+    app.run_command("ui.timeline.chain_all");
+    check(&app, 96., &[]);
+    app.run_command("ui.timeline.chain_sampled");
+    assert!(app.open_chain_with_grid("Relay", DurationOrder::Shortest, Some(grid)));
+    crate::tests::finish_panel_analysis(&mut app);
+    app.windows.timeline = false;
+    check(&app, 96., &iss);
+    check(&app, 105., &[]);
+    app.run_command("ui.timeline.chain_live");
+    check(&app, 105., &gps);
+    check(&app, 210., &[]);
+    shared.lock().unwrap().execute("object.rename", &json!({"name":"West","newName":"West2"})).unwrap();
+    check(&app, 105., &[]);
+}
+
+#[test]
 fn chain_editor_submits_the_saved_graph_and_reuses_the_actual_timeline() {
     let (mut app, ctx) = fixture();
     assert!(!app.open_chain("missing"));

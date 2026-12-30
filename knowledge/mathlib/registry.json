@@ -481,6 +481,25 @@
           "unit": "ns",
           "usesDisplayFilters": false
         },
+        "frameLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "5ab9ed5b535c8ec52a9b637754084c89014cddf87ccb029ed35e163f79ddca6b",
+          "remaining": [
+            "binarySearchCorrespondence",
+            "sourceWindows",
+            "rendering"
+          ],
+          "requires": [
+            "orderedDisjointSpans",
+            "firstEndAfterCursor",
+            "originalWindowLimit"
+          ],
+          "scope": "orderedSegmentMembershipClippedToOriginalWindow",
+          "theorem": "Stkcraft.strand_frame",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
         "gapExtrema": {
           "algorithmStatus": "unproved",
           "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_gap_extrema",
@@ -608,6 +627,23 @@
           "timeScale": "TAI",
           "unit": "ns",
           "usesDisplayFilters": false
+        },
+        "mapSeamLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "bb51557e43a546f772aa4446c8653b01a2093936b8e58abbdd2f773bd9067579",
+          "remaining": [
+            "floatingPointRounding",
+            "pixels",
+            "rustCorrespondence"
+          ],
+          "requires": [
+            "equirectangularViewport",
+            "shorterWrappedSegment",
+            "positiveWrappedWidth"
+          ],
+          "scope": "shorterWrapAndIdenticalBorderOrdinate",
+          "theorem": "Stkcraft.strand_map_seam"
         },
         "offline": "cargo xtask lean --timeline <compact-json-file> <independently-retained-sha256>",
         "ordinalSelection": {

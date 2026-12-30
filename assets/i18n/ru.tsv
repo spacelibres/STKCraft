@@ -12,6 +12,9 @@
 	Handovers	Переключения
 	Sample path selection	Выбор пути по отсчётам
 	Include path boundaries	Добавить границы путей
+	Toggle all active paths	Показать или скрыть все доступные пути
+	Toggle continuous path	Показать или скрыть непрерывный маршрут
+	Toggle sampled path	Показать или скрыть дискретный маршрут
 	Path sample step	Шаг выборки пути
 	Sampled path	Путь по отсчётам
 	Missed	Пропуск

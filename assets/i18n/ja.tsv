@@ -12,6 +12,9 @@
 	Handovers	切替回数
 	Sample path selection	経路選択をサンプリング
 	Include path boundaries	経路の開始・終了時刻を含める
+	Toggle all active paths	すべての有効な経路の表示を切り替え
+	Toggle continuous path	連続経路の表示を切り替え
+	Toggle sampled path	サンプリング経路の表示を切り替え
 	Path sample step	経路のサンプリング間隔
 	Sampled path	サンプル経路
 	Missed	表示漏れ

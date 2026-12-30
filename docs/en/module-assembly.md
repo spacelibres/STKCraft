@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-30 · P2eu
+Updated 2026-12-30 · P2ev
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,14 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2ev · Chain graphics at the current epoch
+
+Open a solved Chain and click the header of its complete, continuous or sampled lane. Click the active header again to hide the links. The scene keeps following the playhead when the timeline is closed. Reordering tracks preserves the directed graph. An eye or solo control masks individual connections after path selection. Hidden objects, stale revisions, gaps and expired selections cannot supply active links. The inspector marks the selected links. The ground map splits schematic lines at the date line. These lines convey connectivity and have no ground distance or flight time meaning.
+
+For local `chain.access`, pass `cursorOffsetNs` as a signed canonical decimal string with `durationOrder`. The origin is the scenario epoch, not the start of the analysis. At the stop cursor every list is empty. Compare `chain.frame.all`, `continuous` and, when requested, `sampled`. Strand numbers start at one. Each directed object ID pair appears once. Check the echoed offset and current revision before use. The public Rust API `stkcraft_engine::intervals::checked_chain_playback` validates the projection and returns a reusable `ChainPlayback`. Call `frame_at_ns` with zero-based Rust strand indices in the result. No new hosted permissions.
+
+[STK animation graphics](https://help.agi.com/stk/content/chains/chain-02.htm) and [strand sampling](https://help.agi.com/stk/Content/chains/chain_optimalpath.htm) inform this design. The interval and seam lemmas cover ordered spans and real-valued interpolation. Pixel rounding, physical access accuracy, STK comparison and end-to-end refinement remain unverified.
 
 ### P2eu · Sampled chain display
 

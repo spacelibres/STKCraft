@@ -12,6 +12,9 @@
 	Handovers	切换次数
 	Sample path selection	采样选路
 	Include path boundaries	补入所有路径边界
+	Toggle all active paths	显示或隐藏全部可用路径
+	Toggle continuous path	显示或隐藏连续选路
+	Toggle sampled path	显示或隐藏采样选路
 	Path sample step	选路采样步长
 	Sampled path	采样路径
 	Missed	漏显

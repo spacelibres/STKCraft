@@ -12,6 +12,9 @@
 	Handovers	Wechsel
 	Sample path selection	Pfadauswahl abtasten
 	Include path boundaries	Pfadgrenzen einbeziehen
+	Toggle all active paths	Alle aktiven Pfade ein- oder ausblenden
+	Toggle continuous path	Kontinuierlichen Pfad ein- oder ausblenden
+	Toggle sampled path	Abgetasteten Pfad ein- oder ausblenden
 	Path sample step	Abtastschritt für Pfade
 	Sampled path	Abgetasteter Pfad
 	Missed	Verpasst

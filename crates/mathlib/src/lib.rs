@@ -31,6 +31,10 @@ pub const CHAIN_PROOF_SHA256: &str = "9b094c3492a66388b29006fa583b78d7b3c541cee3
 pub const ROUTING_PROOF_SHA256: &str = "a021afee90c1f818dfb25e978e56bb68d12dca8be46ceb1196a64f0157c1b38b";
 /// Availability in a half-open sample cell with all supplied window edges included.
 pub const SAMPLING_PROOF_SHA256: &str = "7b0b353977ac712cce6058a5dc1522175bd91bd3039dec3b0b72bf10cc9dd26b";
+/// First candidate on a half-open playback axis, clipped to its own selected window.
+pub const FRAME_PROOF_SHA256: &str = "5ab9ed5b535c8ec52a9b637754084c89014cddf87ccb029ed35e163f79ddca6b";
+/// Shorter map wrap and equality of the two real-valued seam intersections.
+pub const MAP_SEAM_PROOF_SHA256: &str = "bb51557e43a546f772aa4446c8653b01a2093936b8e58abbdd2f773bd9067579";
 
 pub mod binary64;
 pub mod evidence;

@@ -61,9 +61,16 @@ pub(crate) fn cmd_chain_access(engine: &mut Engine, params: &Value) -> Result<Va
             None if params.get("includeStrandEdges").is_some() => return Err(invalid_params("includeStrandEdges requires sampleStepNs")),
             None => None,
         };
+        let cursor = params.get("cursorOffsetNs").map(intervals::cursor_offset).transpose()?;
+        if cursor.is_some() && order.is_none() {
+            return Err(invalid_params("cursorOffsetNs requires durationOrder"));
+        }
         let query = json!({"name":name,"includeTransitions":optional_bool(params,"includeTransitions",false)?});
         let mut output = super::timeline::compute_timeline(engine, &query, Some(view))?;
-        let (chain, _) = intervals::project_chain(id, &graph, &output, order, grid)?;
+        let (mut chain, playback) = intervals::project_chain(id, &graph, &output, order, grid)?;
+        if let Some(t) = cursor {
+            chain["frame"] = playback.ok_or(EngineError::AnalysisWorker)?.project_frame(t)?;
+        }
         output["chain"] = chain;
         stkcraft_compute_api::remote::encode(&output, stkcraft_compute_api::MAX_RESPONSE_BYTES)
             .map_err(|_| invalid_params("chain result exceeds response budget"))?;
@@ -71,7 +78,7 @@ pub(crate) fn cmd_chain_access(engine: &mut Engine, params: &Value) -> Result<Va
     })();
     function_result("engine::cmd_chain_access", || {
         json!({
-            "input":{"object_id":chain_id,"source":"timeline.compute","frame":"ECEF","time_scale":"TAI","sampled":params.get("sampleStepNs").is_some(),"edges":params.get("includeStrandEdges").and_then(Value::as_bool)},
+            "input":{"object_id":chain_id,"source":"timeline.compute","frame":"ECEF","time_scale":"TAI","sampled":params.get("sampleStepNs").is_some(),"edges":params.get("includeStrandEdges").and_then(Value::as_bool),"cursor":params.get("cursorOffsetNs").is_some()},
             "output":{"context_sha256":result.as_ref().ok().and_then(|v|v.pointer("/chain/contextSha256")),"complete_ns":result.as_ref().ok().and_then(|v|v.pointer("/chain/complete/totalNs"))},
             "error":result.as_ref().err().map(error_class)
         })

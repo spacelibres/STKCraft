@@ -19,7 +19,7 @@
 
 **Multi-hop access** Pin directed line-of-sight tracks in the timeline, enter a name and choose **Save chain**. Pick the longest or shortest remaining window, then use the clock to enable sampling. The blue row shows end-to-end service. The next two rows compare selections at window boundaries and sample times. Red hatching marks a selection displayed after its window expired.
 
-[![Four directed links above complete access, the shortest remaining path and a 300-second sampled display with hatched expired selections](../screenshots/en-chain.png)](../screenshots/en-chain.png)
+[![Live ISS links in 3D with matching property markers and the selected sampled path on the timeline](../screenshots/en-chain.png)](../screenshots/en-chain.png)
 
 | Ground tracks | Saturn system |
 | :--- | :--- |

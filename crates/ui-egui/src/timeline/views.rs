@@ -2,7 +2,7 @@
 use super::*;
 use layers::{Layer, Layers};
 use stkcraft_engine::EngineError;
-use stkcraft_engine::intervals::{DurationOrder, StrandGrid};
+use stkcraft_engine::intervals::{ChainMode, DurationOrder, StrandGrid};
 use stkcraft_scenario::timeline::{TimelineTrack, TimelineView};
 use stkcraft_trace::function_result;
 
@@ -52,9 +52,9 @@ impl TimelineState {
             ] {
                 let selected = self.layers.chain.as_ref().is_some_and(|summary| {
                     summary.name == self.view_name
-                        && summary.route.sampling.as_ref().map(|s| s.grid) == self.route_grid
+                        && summary.playback.route().sampling.as_ref().map(|s| s.grid) == self.route_grid
                         && matches!(
-                            (id, summary.route.order),
+                            (id, summary.playback.route().order),
                             ("ui.timeline.chain_run", DurationOrder::Longest) | ("ui.timeline.chain_shortest", DurationOrder::Shortest)
                         )
                 });
@@ -76,11 +76,14 @@ impl TimelineState {
                         command = Some("ui.timeline.chain_edges");
                     }
                     if let Some(summary) = self.layers.chain.as_ref().filter(|s| s.name == self.view_name)
-                        && summary.route.sampling.as_ref().map(|v| v.grid) != Some(*grid)
+                        && summary.playback.route().sampling.as_ref().map(|v| v.grid) != Some(*grid)
                         && tool(ui, Icon::Apply, lang.t("Apply sampling"), idle, false).clicked()
                     {
-                        command =
-                            Some(if summary.route.order == DurationOrder::Longest { "ui.timeline.chain_run" } else { "ui.timeline.chain_shortest" });
+                        command = Some(if summary.playback.route().order == DurationOrder::Longest {
+                            "ui.timeline.chain_run"
+                        } else {
+                            "ui.timeline.chain_shortest"
+                        });
                     }
                 }
             }
@@ -89,8 +92,8 @@ impl TimelineState {
             } else if let Some(summary) = &self.layers.chain
                 && summary.name == self.view_name
             {
-                let series = &summary.route.coverage.any;
-                if let Some(samples) = &summary.route.sampling {
+                let series = &summary.playback.route().coverage.any;
+                if let Some(samples) = &summary.playback.route().sampling {
                     ui.monospace(format!(
                         "n={} · {} {:.3} s · {} {:.3} s",
                         samples.samples.len(),
@@ -104,7 +107,7 @@ impl TimelineState {
                         series.windows.len(),
                         series.total_seconds,
                         lang.t("Handovers"),
-                        summary.route.handovers,
+                        summary.playback.route().handovers,
                         samples.missed_ns,
                         samples.expired_ns
                     ));
@@ -114,7 +117,7 @@ impl TimelineState {
                         series.windows.len(),
                         series.total_seconds,
                         lang.t("Handovers"),
-                        summary.route.handovers
+                        summary.playback.route().handovers
                     ));
                 }
             } else if idle && self.layers.rows.is_empty() && !known && !chain {
@@ -234,6 +237,21 @@ impl StkApp {
             let name = self.timeline.view_name.clone();
             let params = json!({"name":name});
             match action {
+                "chain_all" | "chain_live" | "chain_sampled" => {
+                    let layers = &mut self.timeline.layers;
+                    if layers.revision.as_ref() != e.scene_revision().as_ref() {
+                        return Err(EngineError::StaleAnalysis);
+                    }
+                    let summary = layers.chain.as_mut().ok_or(EngineError::StaleAnalysis)?;
+                    let mode = match action {
+                        "chain_all" => ChainMode::All,
+                        "chain_live" => ChainMode::Continuous,
+                        _ if summary.playback.route().sampling.is_some() => ChainMode::Sampled,
+                        _ => return Err(EngineError::StaleAnalysis),
+                    };
+                    summary.mode = (summary.mode != Some(mode)).then_some(mode);
+                    self.timeline.view_status.clear();
+                }
                 "chain_save" => {
                     let view = self.timeline.capture(&e)?;
                     let definition = stkcraft_scenario::chain::ChainDefinition::from_tracks(&view.tracks)?;
@@ -272,7 +290,13 @@ impl StkApp {
                         let order = match action {
                             "chain_run" => DurationOrder::Longest,
                             "chain_shortest" => DurationOrder::Shortest,
-                            _ => self.timeline.layers.chain.as_ref().filter(|s| s.name == name).map_or(DurationOrder::Longest, |s| s.route.order),
+                            _ => self
+                                .timeline
+                                .layers
+                                .chain
+                                .as_ref()
+                                .filter(|s| s.name == name)
+                                .map_or(DurationOrder::Longest, |s| s.playback.route().order),
                         };
                         let mut p = json!({"name":name,"durationOrder":if order==DurationOrder::Longest{"longest"}else{"shortest"}});
                         if let Some(g) = grid {
@@ -291,8 +315,8 @@ impl StkApp {
             Ok(())
         })();
         function_result("ui::timeline::view_command", || {
-            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_shortest":action=="chain_shortest","grid_toggle":action=="chain_grid","edge_toggle":action=="chain_edges","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
-            "output":{"pending":self.panel_analysis.is_some(),"dirty":self.dirty,"open":self.timeline.views_open},"error":result.is_err()})
+            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_shortest":action=="chain_shortest","grid_toggle":action=="chain_grid","edge_toggle":action=="chain_edges","graphics":matches!(action,"chain_all"|"chain_live"|"chain_sampled"),"chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
+            "output":{"pending":self.panel_analysis.is_some(),"dirty":self.dirty,"open":self.timeline.views_open,"graphics":self.timeline.layers.chain.as_ref().and_then(|s|s.mode).map(|m|format!("{m:?}"))},"error":result.is_err()})
         });
         if let Err(error) = result {
             self.timeline.view_status = error.to_string();
@@ -322,7 +346,7 @@ impl StkApp {
                 let Some(stkcraft_scenario::ObjectRef::Chain(c)) = scene.object(&self.timeline.view_name) else {
                     return Err(EngineError::StaleAnalysis);
                 };
-                let route = stkcraft_engine::intervals::checked_chain_analysis(c, &value, order, grid)?;
+                let playback = stkcraft_engine::intervals::checked_chain_playback(c, &value, order, grid)?;
                 let node = |id| scene.object_by_id(id).map(|o| o.name().to_owned()).ok_or(EngineError::StaleAnalysis);
                 let mut paths = Vec::new();
                 for path in c.definition.strands()? {
@@ -333,7 +357,18 @@ impl StkApp {
                     }
                     paths.push(labels.join(" → "));
                 }
-                summary = Some(layers::ChainSummary { name: c.name.clone(), route, paths });
+                let mode = match self
+                    .timeline
+                    .layers
+                    .chain
+                    .as_ref()
+                    .filter(|s| s.name == c.name && self.timeline.layers.revision.as_ref() == Some(&revision))
+                {
+                    Some(old) if old.mode.is_none() || old.mode == Some(ChainMode::All) => old.mode,
+                    Some(old) if old.playback.route().sampling.is_some() == grid.is_some() => old.mode,
+                    _ => Some(if grid.is_some() { ChainMode::Sampled } else { ChainMode::Continuous }),
+                };
+                summary = Some(layers::ChainSummary { name: c.name.clone(), playback, paths, mode });
                 projected = c.timeline()?;
                 &projected
             } else {

@@ -13,6 +13,9 @@
 	Handovers	Handovers
 	Sample path selection	Sample path selection
 	Include path boundaries	Include path boundaries
+	Toggle all active paths	Toggle all active paths
+	Toggle continuous path	Toggle continuous path
+	Toggle sampled path	Toggle sampled path
 	Path sample step	Path sample step
 	Sampled path	Sampled path
 	Missed	Missed

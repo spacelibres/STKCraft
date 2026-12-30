@@ -3,6 +3,141 @@ use super::*;
 use stkcraft_report::intervals::{SampledRoute, analyze_duration};
 use stkcraft_scenario::chain::ChainDefinition;
 
+/// Source for animated links. All modes use exactly the same analyzed windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainMode {
+    All,
+    Continuous,
+    Sampled,
+}
+
+/// Zero-based strand indices and unique, directed object ID pairs. An expired
+/// sample is reported separately. It never contributes a drawable connection.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChainFrame {
+    pub strands: Vec<usize>,
+    pub links: Vec<(u32, u32)>,
+    pub expired: Option<usize>,
+}
+
+/// Construct only through checked_chain_playback. Keep the routing table and
+/// complete strand windows together even when callers reorder their displays.
+#[derive(Debug)]
+pub struct ChainPlayback {
+    route: DurationRoute,
+    paths: Vec<(Vec<u32>, Series)>,
+}
+
+pub(crate) fn cursor_offset(value: &Value) -> Result<i128, EngineError> {
+    let offset = value
+        .as_str()
+        .filter(|s| (1..=40).contains(&s.len()))
+        .and_then(|s| s.parse::<i128>().ok().filter(|n| n.to_string() == s))
+        .ok_or_else(|| invalid_params("expected canonical signed decimal cursorOffsetNs"));
+    function_result("engine::intervals::cursor_offset", || {
+        json!({"input":{"bytes":value.as_str().map(str::len)},
+        "output":{"offset_ns":offset.as_ref().ok().map(i128::to_string),"time_scale":"TAI"},"error":offset.is_err()})
+    });
+    offset
+}
+
+impl ChainPlayback {
+    pub(crate) fn project_frame(&self, t: i128) -> Result<Value, EngineError> {
+        let result = (|| {
+            let tick =
+                |m: f64| stkcraft_time::TimeSpan::from_seconds_f64(m * 60.).map(|s| s.as_nanoseconds()).map_err(|_| EngineError::AnalysisWorker);
+            let (a, b) = self.route.coverage.range;
+            if t < tick(a)? || t > tick(b)? {
+                return Err(invalid_params("cursorOffsetNs outside analysis range"));
+            }
+            let encode = |mode| {
+                let f = self.frame_at_ns(t, mode).ok_or(EngineError::AnalysisWorker)?;
+                Ok::<_, EngineError>(json!({"strandNumbers":f.strands.iter().map(|i|i+1).collect::<Vec<_>>(),
+                    "links":f.links.iter().map(|&(from,to)|json!({"fromId":from,"toId":to})).collect::<Vec<_>>(),
+                    "expiredStrandNumber":f.expired.map(|i|i+1)}))
+            };
+            let mut frame = json!({"offsetNs":t.to_string(),"timeScale":"TAI","boundary":"[start,end)",
+                "theorem":"Stkcraft.strand_frame","proofSha256":stkcraft_mathlib::FRAME_PROOF_SHA256,
+                "all":encode(ChainMode::All)?,"continuous":encode(ChainMode::Continuous)?});
+            if self.route.sampling.is_some() {
+                frame["sampled"] = encode(ChainMode::Sampled)?;
+            }
+            Ok(frame)
+        })();
+        function_result("engine::ChainPlayback::project_frame", || {
+            json!({"input":{"offset_ns":t.to_string(),"time_scale":"TAI"},
+            "output":{"links":result.as_ref().ok().and_then(|v|v.pointer("/all/links")?.as_array()).map(Vec::len)},
+            "error":result.as_ref().err().map(error_class)})
+        });
+        result
+    }
+
+    pub fn route(&self) -> &DurationRoute {
+        function_result("engine::ChainPlayback::route", || {
+            json!({"input":{"paths":self.paths.len()},
+            "output":{"decisions":self.route.steps.len(),"sampled":self.route.sampling.is_some()}})
+        });
+        &self.route
+    }
+
+    /// Signed TAI nanoseconds relative to the analysis epoch. None indicates
+    /// unavailable sampling or inconsistent internal data. A gap is an empty
+    /// frame. The bounds checked when building the graph limit paths and edges.
+    pub fn frame_at_ns(&self, t: i128, mode: ChainMode) -> Option<ChainFrame> {
+        let containing = |spans: &[Span]| {
+            let i = spans.partition_point(|s| s.end_ns <= t);
+            spans.get(i).filter(|s| s.start_ns <= t && t < s.end_ns).map(|_| i)
+        };
+        let result = (|| {
+            let mut frame = ChainFrame::default();
+            match mode {
+                ChainMode::All => {
+                    for (i, (_, series)) in self.paths.iter().enumerate() {
+                        if containing(&series.spans).is_some() {
+                            frame.strands.push(i);
+                        }
+                    }
+                }
+                ChainMode::Continuous => {
+                    if let Some(i) = containing(&self.route.service.spans) {
+                        frame.strands.push(self.route.steps.get(i)?.strand);
+                    }
+                }
+                ChainMode::Sampled => {
+                    let sampled = self.route.sampling.as_ref()?;
+                    if let Some(i) = containing(&sampled.spans) {
+                        let strand = sampled.steps.get(i)?.strand;
+                        // A later window on the same path cannot revive an old decision.
+                        if t < *sampled.valid_until_ns.get(i)? {
+                            frame.strands.push(strand);
+                        } else {
+                            frame.expired = Some(strand);
+                        }
+                    }
+                }
+            }
+            for &i in &frame.strands {
+                let (nodes, series) = self.paths.get(i)?;
+                containing(&series.spans)?;
+                for (&a, &b) in nodes.iter().zip(nodes.iter().skip(1)) {
+                    if !frame.links.contains(&(a, b)) {
+                        frame.links.push((a, b));
+                    }
+                }
+            }
+            Some(frame)
+        })();
+        function_result("engine::ChainPlayback::frame_at_ns", || {
+            json!({
+                "input":{"offset_ns":t.to_string(),"time_scale":"TAI","mode":format!("{mode:?}"),"paths":self.paths.len()},
+                "output":result.as_ref().map(|f|json!({"strands":f.strands.len(),"links":f.links.len(),"expired":f.expired})),
+                "error":result.is_none()
+            })
+        });
+        result
+    }
+}
+
 /// Encode decimal TAI ticks using the normal series adapter. The response binds
 /// policy, candidate ranks and selected windows to the same directed graph.
 fn routing_json(route: &DurationRoute, context: &Value) -> Result<Value, EngineError> {
@@ -92,7 +227,7 @@ pub(crate) fn project_chain(
     output: &Value,
     order: Option<DurationOrder>,
     grid: Option<StrandGrid>,
-) -> Result<(Value, Option<DurationRoute>), EngineError> {
+) -> Result<(Value, Option<ChainPlayback>), EngineError> {
     let result = (|| {
         let paths = graph.strands()?;
         let report = &output["intervalReport"];
@@ -139,9 +274,9 @@ pub(crate) fn project_chain(
                 .filter(|n| *n <= MAX_PINNED_INTERVALS)
                 .ok_or_else(|| invalid_params("chain strand window limit"))?;
             paths_out.push(json!({"nodeIds":nodes,"connectionNumbers":numbers,"access":intervals::series_json(&common)}));
-            solved.push(common.windows);
+            solved.push((nodes, common));
         }
-        let slices = solved.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let slices = solved.iter().map(|(_, series)| series.windows.as_slice()).collect::<Vec<_>>();
         let route = order.map(|order| analyze_duration(range, &slices, order, grid)).transpose()?;
         let union_only;
         let union = if let Some(r) = &route {
@@ -163,7 +298,7 @@ pub(crate) fn project_chain(
                 chain["sampling"] = sampling_json(view, &chain["routing"]["routingSha256"])?;
             }
         }
-        Ok((chain, route))
+        Ok((chain, route.map(|route| ChainPlayback { route, paths: solved })))
     })();
     function_result("engine::intervals::project_chain", || {
         json!({
@@ -172,6 +307,23 @@ pub(crate) fn project_chain(
         })
     });
     result
+}
+
+#[test]
+fn shared_trunks_are_unique_and_a_reopened_path_cannot_revive_a_sample() {
+    use ChainMode::*;
+    let a = Series::from_windows(vec![(0., 1.), (2., 4.)]).unwrap();
+    let b = Series::from_windows(vec![(0., 4.)]).unwrap();
+    let grid = StrandGrid { step_ns: 180_000_000_000, include_edges: false };
+    let route = analyze_duration((0., 4.), &[&a.windows, &b.windows], DurationOrder::Shortest, Some(grid)).unwrap();
+    let play = ChainPlayback { route, paths: vec![(vec![1, 2, 3, 5], a), (vec![1, 2, 4, 5], b)] };
+    let at = |minute, mode| play.frame_at_ns(minute * 60_000_000_000i128, mode).unwrap();
+    assert_eq!(at(0i128, All).links, [(1, 2), (2, 3), (3, 5), (2, 4), (4, 5)]);
+    assert_eq!(at(2, Sampled), ChainFrame { expired: Some(0), ..Default::default() });
+    assert_eq!(at(2, Continuous).strands, [1]);
+    assert_eq!(at(2, All).strands, [0, 1]);
+    assert_eq!(at(3, Sampled).strands, [0]);
+    assert_eq!(at(4, All), ChainFrame::default());
 }
 
 #[test]
@@ -206,22 +358,43 @@ pub fn checked_chain_analysis(
     order: DurationOrder,
     grid: Option<StrandGrid>,
 ) -> Result<DurationRoute, EngineError> {
+    let result = checked_chain_playback(chain, output, order, grid).map(|p| p.route);
+    function_result("engine::intervals::checked_chain_analysis", || {
+        json!({"input":{"object_id":chain.object_id,"order":format!("{order:?}"),"time_scale":"TAI","step_ns":grid.map(|g|g.step_ns.to_string())},
+        "output":{"segments":result.as_ref().ok().map(|r|r.steps.len())},"error":result.as_ref().err().map(error_class)})
+    });
+    result
+}
+
+/// Reconstruct and compare every projected interval, decision and digest.
+/// As for checked_chain_analysis, the host must verify source identities and
+/// the live revision separately. Indices follow the saved graph, never the UI.
+pub fn checked_chain_playback(
+    chain: &stkcraft_scenario::chain::Chain,
+    output: &Value,
+    order: DurationOrder,
+    grid: Option<StrandGrid>,
+) -> Result<ChainPlayback, EngineError> {
     let result = (|| {
         // Reject unrelated projections before touching the route, including a
         // different view with the same object count and overlapping windows.
         if output.get("view") != Some(&json!(chain.timeline()?)) {
             return Err(EngineError::StaleAnalysis);
         }
-        let (projection, route) = project_chain(chain.object_id, &chain.definition, output, Some(order), grid)?;
+        let (mut projection, route) = project_chain(chain.object_id, &chain.definition, output, Some(order), grid)?;
+        let playback = route.ok_or(EngineError::AnalysisWorker)?;
+        if let Some(frame) = output.pointer("/chain/frame") {
+            projection["frame"] = playback.project_frame(cursor_offset(&frame["offsetNs"])?)?;
+        }
         if output.get("chain") != Some(&projection) {
             return Err(EngineError::AnalysisWorker);
         }
-        route.ok_or(EngineError::AnalysisWorker)
+        Ok(playback)
     })();
-    function_result("engine::intervals::checked_chain_analysis", || {
+    function_result("engine::intervals::checked_chain_playback", || {
         json!({
             "input":{"object_id":chain.object_id,"order":format!("{order:?}"),"time_scale":"TAI","step_ns":grid.map(|g|g.step_ns.to_string()),"edges":grid.map(|g|g.include_edges)},
-            "output":{"segments":result.as_ref().ok().map(|r|r.steps.len())},"error":result.as_ref().err().map(error_class)
+            "output":{"segments":result.as_ref().ok().map(|p|p.route.steps.len())},"error":result.as_ref().err().map(error_class)
         })
     });
     result

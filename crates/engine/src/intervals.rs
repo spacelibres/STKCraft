@@ -20,8 +20,8 @@ pub use stkcraft_report::intervals::{DurationOrder, DurationRoute, StrandGrid};
 pub use stkcraft_report::intervals::{Operation, Series, Span, Table, combine};
 use stkcraft_scenario::timeline::{MAX_PINNED_INTERVALS, MAX_TRACKS};
 use stkcraft_trace::function_result;
-pub(crate) use strand::project_chain;
-pub use strand::{checked_chain_analysis, checked_chain_route};
+pub use strand::{ChainFrame, ChainMode, ChainPlayback, checked_chain_analysis, checked_chain_playback, checked_chain_route};
+pub(crate) use strand::{cursor_offset, project_chain};
 
 /// Read machine values once. Never parse the formatted report columns.
 pub fn windows_from_result(row: &Value) -> Option<Vec<(f64, f64)>> {

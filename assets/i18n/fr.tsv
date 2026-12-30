@@ -12,6 +12,9 @@
 	Handovers	Relais
 	Sample path selection	Échantillonner le choix du trajet
 	Include path boundaries	Inclure les bornes des trajets
+	Toggle all active paths	Afficher ou masquer tous les trajets actifs
+	Toggle continuous path	Afficher ou masquer le trajet continu
+	Toggle sampled path	Afficher ou masquer le trajet échantillonné
 	Path sample step	Pas d’échantillonnage des trajets
 	Sampled path	Trajet échantillonné
 	Missed	Manqué

@@ -12,6 +12,9 @@
 	Handovers	전환 횟수
 	Sample path selection	경로 선택 샘플링
 	Include path boundaries	경로 시작 및 종료 시각 포함
+	Toggle all active paths	사용 가능한 모든 경로 표시 전환
+	Toggle continuous path	연속 경로 표시 전환
+	Toggle sampled path	샘플링 경로 표시 전환
 	Path sample step	경로 샘플링 간격
 	Sampled path	샘플링 경로
 	Missed	표시 누락
