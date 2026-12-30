@@ -19,6 +19,52 @@ fn network() -> (Engine, Value) {
 }
 
 #[test]
+fn chain_playback_uses_the_original_window_at_nanosecond_boundaries() {
+    use stkcraft_engine::intervals::{ChainMode, DurationOrder, StrandGrid, checked_chain_playback};
+    let (mut e, _) = network();
+    e.execute("scenario.set", &json!({"startMinutes":96.,"stopMinutes":210.})).unwrap();
+    let id = |name| e.require_scenario().unwrap().object(name).unwrap().id();
+    let (a, b, c, d) = (id("West"), id("ISS (ZARYA)"), id("East"), id("GPS BIIR-5"));
+    let pairs = [(a, b), (b, c), (a, d), (d, c)];
+    let links = pairs.map(|(from, to)| json!({"fromId":from,"toId":to,"filters":{"los":true}}));
+    e.execute("object.create.chain", &json!({"name":"Relay","definition":{"startId":a,"endId":c,"connections":links}})).unwrap();
+    let mut params = json!({"name":"Relay","durationOrder":"shortest","sampleStepNs":"300000000000","cursorOffsetNs":"6300000000000"});
+    let mut result = e.execute("chain.access", &params).unwrap();
+    let frame = &result["chain"]["frame"];
+    assert_eq!(frame["all"]["strandNumbers"], json!([2]));
+    assert_eq!(frame["continuous"]["links"], json!([{"fromId":a,"toId":d},{"fromId":d,"toId":c}]));
+    assert_eq!(frame["sampled"]["expiredStrandNumber"], 1);
+    assert_eq!(frame["sampled"]["links"], json!([]));
+    let chain = e.require_scenario().unwrap().chains().first().unwrap();
+    let grid = Some(StrandGrid { step_ns: 300_000_000_000, include_edges: false });
+    let play = checked_chain_playback(chain, &result, DurationOrder::Shortest, grid).unwrap();
+    let at = |t, m| play.frame_at_ns(t, m).unwrap();
+    let loss = play.route().service.spans[0].end_ns;
+    assert_eq!(at(loss - 1, ChainMode::Sampled).links, &pairs[..2]);
+    assert_eq!(at(loss - 1, ChainMode::All).links, pairs);
+    assert_eq!(at(loss, ChainMode::Sampled).expired, Some(0));
+    assert_eq!(at(loss, ChainMode::Continuous).links, &pairs[2..]);
+    for t in [i128::MIN, 96 * 60_000_000_000 - 1, 210 * 60_000_000_000, i128::MAX] {
+        for m in [ChainMode::All, ChainMode::Continuous, ChainMode::Sampled] {
+            assert!(at(t, m).links.is_empty());
+        }
+    }
+    result["chain"]["frame"]["sampled"]["links"] = json!([{"fromId":a,"toId":b}]);
+    assert!(checked_chain_playback(chain, &result, DurationOrder::Shortest, grid).is_err());
+    for bad in [json!(0), json!(null), json!("+1"), json!("01"), json!("-0"), json!("0"), json!("12600000000001"), json!("7".repeat(41))] {
+        params["cursorOffsetNs"] = bad;
+        assert!(e.execute("chain.access", &params).is_err());
+    }
+    assert!(e.execute("chain.access", &json!({"name":"Relay","cursorOffsetNs":"6300000000000"})).is_err());
+    let raw = e.execute("chain.access", &json!({"name":"Relay","durationOrder":"longest","cursorOffsetNs":"12600000000000"})).unwrap();
+    assert!(raw["chain"]["frame"].get("sampled").is_none());
+    assert_eq!(raw["chain"]["frame"]["continuous"]["links"], json!([]));
+    let chain = e.require_scenario().unwrap().chains().first().unwrap();
+    let direct = checked_chain_playback(chain, &raw, DurationOrder::Longest, None).unwrap();
+    assert!(direct.frame_at_ns(loss, ChainMode::Sampled).is_none());
+}
+
+#[test]
 fn sampling_supplements_the_boundary_report_and_rejects_ambiguous_grids() {
     let (mut engine, args) = network();
     engine.execute("object.create.chain", &args).unwrap();

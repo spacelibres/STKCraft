@@ -97,7 +97,7 @@ impl StkApp {
         options: &SceneOptions,
         (width, height): (u32, u32),
     ) -> stkcraft_render::Scene {
-        build_map_with_options(
+        let mut scene = build_map_with_options(
             scenario,
             engine.minutes,
             width,
@@ -105,7 +105,15 @@ impl StkApp {
             options,
             &|name, frame, t| export_state(engine, mission, name, frame, t),
             &|body, t| engine.mission_host_position(body, t),
-        )
+        );
+        let drawn = self.apply_chain_map(engine, &mut scene, width, height);
+        stkcraft_trace::function_result("ui::StkApp::export_map_scene", || {
+            json!({
+                "input":{"minutes":engine.minutes,"time_scale":"TAI","frame":"ECEF","size_px":[width,height]},
+                "output":{"links":drawn,"lines":scene.lines.len()},"error":scene.orientation_unavailable
+            })
+        });
+        scene
     }
 
     fn export_png_outcome(
@@ -168,6 +176,7 @@ impl StkApp {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let mut world = world;
+                self.apply_chain_3d(engine, &mut world);
                 let overlay_class = match export_access_overlay(&mut world, overlay, &options.hidden_objects) {
                     Ok(class) => class,
                     Err(err) => return ("render_error", format!("Export PNG failed: {err}")),

@@ -90,8 +90,8 @@ The interface is original project work with the icon credits above. The globe, m
 |---|---|---|---|---|
 | `docs/screenshots/zh-constellation.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Constellation members (Chinese) |
 | `docs/screenshots/en-constellation.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Constellation members (English) |
-| `docs/screenshots/zh-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and sampled duration routing (Chinese) |
-| `docs/screenshots/en-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Directed links, service windows and sampled duration routing (English) |
+| `docs/screenshots/zh-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Live 3D relay links, inspector and sampled duration routing (Chinese) |
+| `docs/screenshots/en-chain.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](apps/stkcraft) | CC-BY-4.0 | Live 3D relay links, inspector and sampled duration routing (English) |
 | `docs/screenshots/zh-earth.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Earth and ISS |
 | `docs/screenshots/zh-timeline.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Station passes |
 | `docs/screenshots/zh-ground-track.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Ground tracks |

@@ -392,6 +392,47 @@ pub struct MapAnchor {
 }
 
 impl Scene {
+    /// Project a schematic connection between two visible markers on the
+    /// letterboxed Earth map. Split at the date line instead of drawing
+    /// across the other 350 degrees. This is not a ground trajectory.
+    pub fn add_map_link(&mut self, ids: (u32, u32), color: [u8; 3], width: u32, height: u32) -> bool {
+        let before = self.lines.len();
+        let (left, top, w, h) = map_viewport(width, height);
+        let marker =
+            |id| self.map_anchors.iter().find(|a| a.object_id == id && (left..=left + w).contains(&a.x) && (top..=top + h).contains(&a.y)).copied();
+        if !self.orientation_unavailable
+            && w > 0.
+            && h > 0.
+            && ids.0 != ids.1
+            && let Some((a, b)) = marker(ids.0).zip(marker(ids.1))
+        {
+            let mut stroke = |p, q| self.lines.push(Line { points: vec![p, q], color, width: 2. });
+            let (u, v) = if a.x <= b.x { (a, b) } else { (b, a) };
+            if v.x - u.x <= w * 0.5 {
+                stroke((a.x, a.y), (b.x, b.y));
+            } else {
+                let dx = (u.x - left) + ((left + w) - v.x);
+                if dx > 0. {
+                    let y = u.y + (v.y - u.y) * ((u.x - left) / dx);
+                    stroke((u.x, u.y), (left, y));
+                    stroke((left + w, y), (v.x, v.y));
+                } else {
+                    // Opposite map borders denote the same meridian.
+                    stroke((left, u.y), (left, v.y));
+                    stroke((left + w, u.y), (left + w, v.y));
+                }
+            }
+        }
+        let drawn = self.lines.len() - before;
+        stkcraft_trace::function_result("render::Scene::add_map_link", || {
+            stkcraft_trace::json!({
+                "input":{"objects":ids,"size_px":[width,height],"frame":"ECEF","anchors":self.map_anchors.len()},
+                "output":{"strokes":drawn},"error":drawn==0
+            })
+        });
+        drawn > 0
+    }
+
     /// Nearest visible object in logical pixels. Co-located mounts and
     /// sensors cannot be distinguished here. Use the tree for those.
     pub fn pick_map_object(&self, x: f32, y: f32) -> Option<u32> {
@@ -2131,6 +2172,36 @@ mod tests {
         assert!(!scene.lines.iter().any(|line| line.color == scenario.satellites[0].color));
         assert!(scene.notes.iter().any(|note| note.contains("ground track unavailable")));
         assert!(scene.notes.iter().any(|note| note.contains("ground footprint unavailable")));
+    }
+
+    #[test]
+    fn chain_map_links_use_visible_anchors_and_split_at_the_letterboxed_seam() {
+        let mut map = Scene::default();
+        let color = [23, 110, 85];
+        // 400 px map centred in a 600 px viewport. No path traverses the margins.
+        map.map_anchors = vec![
+            MapAnchor { object_id: 1, x: 110., y: 60. },
+            MapAnchor { object_id: 2, x: 470., y: 100. },
+            MapAnchor { object_id: 3, x: 200., y: 10. },
+        ];
+        assert!(!map.add_map_link((1, 4), color, 600, 200));
+        assert!(!map.add_map_link((1, 1), color, 600, 200));
+        assert!(!map.add_map_link((1, 2), color, 0, 0));
+        assert!(map.add_map_link((2, 1), color, 600, 200));
+        assert_eq!(map.lines[0].points, [(110., 60.), (100., 70.)]);
+        assert_eq!(map.lines[1].points, [(500., 70.), (470., 100.)]);
+        assert!(map.add_map_link((3, 1), color, 600, 200));
+        assert_eq!(map.lines[2].points, [(200., 10.), (110., 60.)]);
+        map.map_anchors[0].x = 100.;
+        map.map_anchors[1].x = 500.;
+        assert!(map.add_map_link((1, 2), color, 600, 200));
+        assert_eq!(map.lines[3].points, [(100., 60.), (100., 100.)]);
+        assert_eq!(map.lines[4].points, [(500., 60.), (500., 100.)]);
+        map.map_anchors[0].y = f32::NAN;
+        assert!(!map.add_map_link((1, 2), color, 600, 200));
+        map.orientation_unavailable = true;
+        assert!(!map.add_map_link((2, 3), color, 600, 200));
+        assert_eq!(map.lines.len(), 5);
     }
 
     #[test]

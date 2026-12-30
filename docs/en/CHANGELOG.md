@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.148] - 2026-12-30
+
+### Changes
+
+- P2ev · 2026-12-30 · F15 / H4 · Draw all available strands or the selected continuous or sampled path in 3D and on the ground map, including PNG export.
+
+### Migration
+
+- P2ev · View commands are session-only. Project files, default command responses and hosted permissions stay unchanged. Local chain.access accepts the optional cursorOffsetNs string with durationOrder.
+
+### Validation
+
+- P2ev · Reproduced an unrelated ISS segment being displayed for a selected GPS route on 0.1.147. Checked shared links, a later window on the same path, endpoint exclusion, map wrapping, row controls and the pinned ISS task.
+
+### Limitations
+
+- P2ev · Lines show connectivity within the supplied windows. Map wrapping provides no geodesic distances or propagation delays. Event accuracy, pixel rendering and numerical comparisons with STK remain unverified.
+
 ## [0.1.147] - 2026-12-30
 
 ### Changes

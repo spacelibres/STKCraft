@@ -111,7 +111,13 @@ impl StkApp {
     }
 
     pub(crate) fn access_overlay(&self, engine: &Engine) -> Option<&AccessOverlay> {
-        let overlay = self.displayed_access(engine, true).map(|run| &run.overlay).filter(|overlay| !overlay.windows.is_empty());
+        // A focused leg need not belong to any end-to-end path. Never
+        // substitute it in a chain gap, or when the overlay is disabled.
+        let overlay = if self.timeline.has_chain() {
+            None
+        } else {
+            self.displayed_access(engine, true).map(|run| &run.overlay).filter(|overlay| !overlay.windows.is_empty())
+        };
         stkcraft_trace::function_result("ui::access_overlay", || {
             json!({
                 "input":{"computed":self.access_run.is_some()},"output":{"available":overlay.is_some()}

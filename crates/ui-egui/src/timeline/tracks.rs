@@ -22,6 +22,7 @@ struct Row<'a> {
 }
 
 pub(super) struct Edit {
+    pub overlay: Option<&'static str>,
     pub picked: bool,
     pub schedule_index: Option<usize>,
     pub detail: Option<Operation>,
@@ -44,7 +45,17 @@ pub(super) fn tracks(
     let Some(axis) = Timeline::project(scene, minutes, &[]) else {
         ui.colored_label(Tokens::get().warn, lang.t("No time span"));
         stkcraft_trace::function_result("ui::timeline::tracks", || json!({"input":{"minutes":minutes,"time_scale":"TAI"},"error":"invalid_span"}));
-        return Edit { schedule_index: None, jump: None, mark: None, toggle: false, solo: false, reorder: None, picked: false, detail: None };
+        return Edit {
+            overlay: None,
+            schedule_index: None,
+            jump: None,
+            mark: None,
+            toggle: false,
+            solo: false,
+            reorder: None,
+            picked: false,
+            detail: None,
+        };
     };
     let t = Tokens::get();
     let duplicate = layers.duplicate(live);
@@ -113,7 +124,7 @@ pub(super) fn tracks(
     let schedule_rows = usize::from(schedule.is_some());
     let chain_index = layers.chain.as_ref().map(|summary| {
         let name = &summary.name;
-        let series = &summary.route.coverage.any;
+        let series = &summary.playback.route().coverage.any;
         let i = rows.len();
         rows.push(Row {
             pin: None,
@@ -126,8 +137,8 @@ pub(super) fn tracks(
             visible: !layers.solo,
             color: t.interval,
         });
-        let service = &summary.route.service;
-        let longest = summary.route.order == stkcraft_engine::intervals::DurationOrder::Longest;
+        let service = &summary.playback.route().service;
+        let longest = summary.playback.route().order == stkcraft_engine::intervals::DurationOrder::Longest;
         rows.push(Row {
             pin: None,
             name: lang.t(if longest { "Longest remaining path" } else { "Shortest remaining path" }).into(),
@@ -139,7 +150,7 @@ pub(super) fn tracks(
             visible: !layers.solo,
             color: t.interval_active,
         });
-        if let Some(view) = &summary.route.sampling {
+        if let Some(view) = &summary.playback.route().sampling {
             rows.push(Row {
                 pin: None,
                 name: format!("{} · {} s", lang.t("Sampled path"), view.grid.step_ns / 1_000_000_000),
@@ -308,6 +319,7 @@ pub(super) fn tracks(
         None
     };
     let mut toggle = false;
+    let mut overlay = None;
     let mut solo = false;
     let mut tip = None;
     let mut nearest = f32::INFINITY;
@@ -418,7 +430,8 @@ pub(super) fn tracks(
     let mut connectors = 0usize;
     let (mut active_clips, mut duration_labels) = (0usize, 0usize);
     for (i, row) in rows.iter().enumerate() {
-        let sampled = layers.chain.as_ref().and_then(|s| s.route.sampling.as_ref()).filter(|_| chain_index.is_some_and(|first| i == first + 2));
+        let sampled =
+            layers.chain.as_ref().and_then(|s| s.playback.route().sampling.as_ref()).filter(|_| chain_index.is_some_and(|first| i == first + 2));
         let routing = chain_index.is_some_and(|first| i == first + 1) || sampled.is_some();
         let chain = chain_index == Some(i) || routing;
         let derived = chain || row.derived.is_some();
@@ -441,8 +454,20 @@ pub(super) fn tracks(
                 solo = !toggle && p.x < rect.left() + SOLO_END;
             }
         }
+        use stkcraft_engine::intervals::ChainMode;
+        let (mode, id, hint) = if sampled.is_some() {
+            (ChainMode::Sampled, "ui.timeline.chain_sampled", "Toggle sampled path")
+        } else if routing {
+            (ChainMode::Continuous, "ui.timeline.chain_live", "Toggle continuous path")
+        } else {
+            (ChainMode::All, "ui.timeline.chain_all", "Toggle all active paths")
+        };
         let focused = if chain {
-            false
+            if response.clicked() && hovered.is_some_and(|p| p.x < left) {
+                overlay = Some(id);
+                jump = None;
+            }
+            layers.chain.as_ref().is_some_and(|s| s.mode == Some(mode))
         } else if let Some(kind) = row.derived {
             layers.detail == Some(kind)
         } else {
@@ -450,6 +475,9 @@ pub(super) fn tracks(
         };
         if focused {
             painter.rect_filled(row_rect, 0.0, t.interval.gamma_multiply(0.15));
+            if chain {
+                painter.vline(rect.left() + 2., row_rect.y_range(), Stroke::new(3., t.interval));
+            }
         }
         if let (Some(source), Some(dest)) = (dragging, destination)
             && dest == i
@@ -529,8 +557,8 @@ pub(super) fn tracks(
         if let Some(p) = hovered
             && p.x < left
         {
-            tip = Some(if routing {
-                name.clone()
+            tip = Some(if chain {
+                format!("{name}\n{}", lang.t(hint))
             } else if let (Some(kind), Some(pair)) = (row.derived, layers.pair.as_ref()) {
                 pair.description(kind, lang)
             } else if derived {
@@ -667,7 +695,7 @@ pub(super) fn tracks(
                 };
                 let step = match sampled {
                     Some(view) => view.steps.get(index),
-                    None => layers.chain.as_ref().filter(|_| routing).and_then(|summary| summary.route.steps.get(index)),
+                    None => layers.chain.as_ref().filter(|_| routing).and_then(|summary| summary.playback.route().steps.get(index)),
                 };
                 let color = step.and_then(|s| t.tracks.get(s.strand)).copied().unwrap_or(row.color);
                 painter.rect(clip, 2., color, outline, egui::StrokeKind::Inside);
@@ -875,7 +903,7 @@ pub(super) fn tracks(
     }
     stkcraft_trace::function_result("ui::timeline::tracks", || {
         json!({"input":{"range_minutes":axis.range,"minutes":minutes,"time_scale":"TAI","tracks":rows.len(),"duration_filter":layers.duration.applied.is_some(),"daily_eop":daily,"rotation":scene.earth_rotation().model(),"width_pt":rect.width()},
-            "output":{"samples":layers.chain.as_ref().and_then(|s|s.route.sampling.as_ref()).map(|s|s.samples.len()),"route_steps":layers.chain.as_ref().map(|s|s.route.steps.len()),"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
+            "output":{"samples":layers.chain.as_ref().and_then(|s|s.playback.route().sampling.as_ref()).map(|s|s.samples.len()),"route_steps":layers.chain.as_ref().map(|s|s.playback.route().steps.len()),"invalid_lanes":rows.iter().filter(|r|r.view.invalid).count(),"pair":layers.pair.as_ref().map(|p|&p.digest),"schedule_index":schedule_index,"derived_pick":detail.map(|v|format!("{v:?}")),"active_clips":active_clips,"duration_labels":duration_labels,"group_connectors":connectors,"duration_unit":"ns","repeated_pair_lanes":repeated_count,"min_elevation_labels_deg":threshold_labels,"range_rate_labels_km_s":rate_labels,"seek_minutes":jump,"mark_min":mark,"preview_min":preview,"handle":over_edge.is_some(),"toggle":toggle,"overlay":overlay,"solo_click":solo,"solo":layers.solo,"selected":layers.selected,"viewport":[start,stop],"reorder":reorder,"profiles":profiles.is_some(),"summary":matches!(profiles,Some(profiles::Profile::Summary(_))),"orbit":matches!(profiles,Some(profiles::Profile::Orbit(..)))}})
     });
-    Edit { jump, mark, toggle, solo, reorder, picked, detail, schedule_index }
+    Edit { jump, mark, toggle, solo, reorder, picked, detail, schedule_index, overlay }
 }

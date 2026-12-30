@@ -39,6 +39,38 @@ theorem Stkcraft.timeline_group (active starts stops : Finset ℕ) (member : ℕ
   · simp only [not_le]
 ";
 
+const MAP_SEAM_PROOF: &str = r"
+-- Schematic equirectangular line. For a crossing, x and z are
+-- nonnegative distances from the two markers to their nearest borders.
+theorem Stkcraft.strand_map_seam (w d x z a b : ℝ)
+    (crossing : w / 2 < d) (width : x + z = w - d)
+    (hx : 0 ≤ x) (hz : 0 ≤ z) (nonzero : 0 < x + z) :
+    x + z < d ∧ (0 ≤ x / (x + z) ∧ x / (x + z) ≤ 1) ∧
+    a + (b - a) * (x / (x + z)) = b + (a - b) * (z / (x + z)) := by
+  refine ⟨by linarith, ⟨div_nonneg hx nonzero.le, (div_le_one nonzero).2 (le_add_of_nonneg_right hz)⟩, ?_⟩
+  field_simp [ne_of_gt nonzero]
+  ring
+";
+
+const FRAME_PROOF: &str = r"
+-- At the cursor the first span ending strictly after t is the only
+-- possible match. A sample cannot outlive its original window.
+theorem Stkcraft.strand_frame (pastEnd start valid stop futureStart t : ℤ)
+    (past : pastEnd ≤ t) (order : start ≤ valid ∧ valid ≤ stop)
+    (candidate : t < stop) (future : stop ≤ futureStart) :
+    ¬ t < pastEnd ∧ ¬ futureStart ≤ t ∧
+    ((start ≤ t ∧ t < stop ∧ t < valid) ↔ (start ≤ t ∧ t < valid)) ∧
+    ((start ≤ t ∧ t < stop ∧ ¬ t < valid) ↔ (valid ≤ t ∧ t < stop)) ∧
+    (∀ a b : ℤ, a ≤ start → valid ≤ b → start ≤ t → t < valid → a ≤ t ∧ t < b) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · omega
+  · omega
+  · omega
+  · omega
+  · intro a b lo hi left right
+    omega
+";
+
 const SAMPLING_PROOF: &str = r"
 -- Integer sample cells are half-open. With neither endpoint in the
 -- interior, membership of a supplied strand window is constant in a cell.
@@ -314,6 +346,8 @@ fn expected(root: &Path, library: &bundle::Sources) -> Result<Vec<ScopedProof>> 
         ensure!(format!("{:x}", Sha256::digest(CHAIN_PROOF)) == stkcraft_mathlib::CHAIN_PROOF_SHA256, "unexpected chain access proposition");
         ensure!(format!("{:x}", Sha256::digest(ROUTING_PROOF)) == stkcraft_mathlib::ROUTING_PROOF_SHA256, "unexpected routing proposition");
         ensure!(format!("{:x}", Sha256::digest(SAMPLING_PROOF)) == stkcraft_mathlib::SAMPLING_PROOF_SHA256, "unexpected sampling proposition");
+        ensure!(format!("{:x}", Sha256::digest(FRAME_PROOF)) == stkcraft_mathlib::FRAME_PROOF_SHA256, "unexpected strand frame proposition");
+        ensure!(format!("{:x}", Sha256::digest(MAP_SEAM_PROOF)) == stkcraft_mathlib::MAP_SEAM_PROOF_SHA256, "unexpected map seam proposition");
         let group_hash = format!("{:x}", Sha256::digest(TRANSITION_PROOF.as_bytes()));
         ensure!(group_hash == stkcraft_mathlib::TRANSITION_PROOF_SHA256, "unexpected timeline proposition {group_hash}");
         // Hash the same ordered source bytes for a local build and for an independent provider.
@@ -465,6 +499,10 @@ fn audit(rows: &mut [ScopedProof], requests: &mut [kepler::Proposal], timelines:
         let mut routing_axioms = Vec::new();
         let sampling = String::from("Stkcraft.strand_sampling");
         let mut sampling_axioms = Vec::new();
+        let frame = String::from("Stkcraft.strand_frame");
+        let mut frame_axioms = Vec::new();
+        let seam = String::from("Stkcraft.strand_map_seam");
+        let mut seam_axioms = Vec::new();
         let group = String::from("Stkcraft.timeline_group");
         let mut group_axioms = Vec::new();
         let mut module_reports = modules::AUDITS.map(|(name, _)| (name.to_owned(), Vec::new()));
@@ -508,6 +546,8 @@ fn audit(rows: &mut [ScopedProof], requests: &mut [kepler::Proposal], timelines:
             .chain(std::iter::once((&chain, &mut chain_axioms)))
             .chain(std::iter::once((&routing, &mut routing_axioms)))
             .chain(std::iter::once((&sampling, &mut sampling_axioms)))
+            .chain(std::iter::once((&frame, &mut frame_axioms)))
+            .chain(std::iter::once((&seam, &mut seam_axioms)))
             .chain(timelines.iter_mut().map(|p| (&p.theorem, &mut p.axioms)))
         {
             let line = lines.next().context("missing Lean audit output")?;
@@ -538,6 +578,8 @@ fn audit(rows: &mut [ScopedProof], requests: &mut [kepler::Proposal], timelines:
         ensure!(gap_extrema_axioms == ["propext", "Quot.sound", "Classical.choice"], "unexpected internal gap axioms");
         ensure!(routing_axioms == ["propext", "Classical.choice", "Quot.sound"], "unexpected duration routing axioms");
         ensure!(sampling_axioms == ["Classical.choice", "propext", "Quot.sound"], "unexpected strand sampling axioms");
+        ensure!(frame_axioms == ["propext", "Classical.choice", "Quot.sound"], "unexpected strand frame axioms");
+        ensure!(seam_axioms == ["propext", "Classical.choice", "Quot.sound"], "unexpected map seam axioms");
         ensure!(chain_axioms == ["propext", "Quot.sound", "Classical.choice"], "unexpected chain axioms");
         Ok(machine_axioms)
     })
@@ -644,6 +686,10 @@ fn verify(
             audit_src.push_str("\n#print axioms Stkcraft.duration_routing\n");
             audit_src.push_str(SAMPLING_PROOF);
             audit_src.push_str("\n#print axioms Stkcraft.strand_sampling\n");
+            audit_src.push_str(FRAME_PROOF);
+            audit_src.push_str("\n#print axioms Stkcraft.strand_frame\n");
+            audit_src.push_str(MAP_SEAM_PROOF);
+            audit_src.push_str("\n#print axioms Stkcraft.strand_map_seam\n");
             for p in timelines.iter() {
                 audit_src.push_str(&p.lean);
                 audit_src.push_str(&format!("#print axioms {}\n", p.theorem));
@@ -894,7 +940,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
             return Ok(());
         }
         println!(
-            "Lean {LEAN_VERSION}, mathlib {MATHLIB_REV}: {} scoped theorems plus Stkcraft.timeline_group, {}, Stkcraft.interval_u128, Stkcraft.timeline_partition, Stkcraft.duration_selection, Stkcraft.ordinal_selection, Stkcraft.ordinal_partition, Stkcraft.gap_groups, Stkcraft.pair_difference, Stkcraft.pair_touch, Stkcraft.fixed_time_offset, Stkcraft.interval_extrema, Stkcraft.gap_extrema, Stkcraft.chain_access, Stkcraft.duration_routing and Stkcraft.strand_sampling checked with axiom audit. {} exact output certificate(s). Whole algorithms remain unproved.",
+            "Lean {LEAN_VERSION}, mathlib {MATHLIB_REV}: {} scoped theorems plus Stkcraft.timeline_group, {}, Stkcraft.interval_u128, Stkcraft.timeline_partition, Stkcraft.duration_selection, Stkcraft.ordinal_selection, Stkcraft.ordinal_partition, Stkcraft.gap_groups, Stkcraft.pair_difference, Stkcraft.pair_touch, Stkcraft.fixed_time_offset, Stkcraft.interval_extrema, Stkcraft.gap_extrema, Stkcraft.chain_access, Stkcraft.duration_routing, Stkcraft.strand_sampling, Stkcraft.strand_frame and Stkcraft.strand_map_seam checked with axiom audit. {} exact output certificate(s). Whole algorithms remain unproved.",
             rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter()
                 .chain(geometry_proofs::INPUTS.iter().flat_map(|input| input.theorems.iter().copied())).collect::<Vec<_>>().join(", "),
             rows.iter().map(|r|usize::from(r.certified_output.is_some())+r.additional_outputs.len()).sum::<usize>()
@@ -1091,6 +1137,12 @@ mod tests {
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.strand_sampling' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.strand_sampling' depends on axioms: [Classical.choice, propext, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.strand_frame' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.strand_frame' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.strand_map_seam' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.strand_map_seam' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_ok());
         for (name, _) in modules::AUDITS {
             let bad = report
@@ -1154,7 +1206,7 @@ mod tests {
                 row,
                 &mut [],
                 &mut [],
-                &format!("'{name}' depends on axioms: [propext, Quot.sound]\n'Stkcraft.timeline_group' depends on axioms: [propext, Quot.sound]\n{module_fixtures}\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.timeline_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.duration_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_groups' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.pair_difference' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.pair_touch' depends on axioms: [propext, Quot.sound]\n'Stkcraft.fixed_time_offset' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.interval_extrema' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_extrema' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.chain_access' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.duration_routing' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.strand_sampling' depends on axioms: [Classical.choice, propext, Quot.sound]")
+                &format!("'{name}' depends on axioms: [propext, Quot.sound]\n'Stkcraft.timeline_group' depends on axioms: [propext, Quot.sound]\n{module_fixtures}\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.timeline_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.duration_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_groups' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.pair_difference' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.pair_touch' depends on axioms: [propext, Quot.sound]\n'Stkcraft.fixed_time_offset' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.interval_extrema' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_extrema' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.chain_access' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.duration_routing' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.strand_sampling' depends on axioms: [Classical.choice, propext, Quot.sound]\n'Stkcraft.strand_frame' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.strand_map_seam' depends on axioms: [propext, Classical.choice, Quot.sound]")
             )
             .is_ok()
         );

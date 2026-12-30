@@ -12,6 +12,9 @@
 	Handovers	Cambios de ruta
 	Sample path selection	Muestrear la selección de ruta
 	Include path boundaries	Incluir límites de las rutas
+	Toggle all active paths	Mostrar u ocultar todas las rutas activas
+	Toggle continuous path	Mostrar u ocultar la ruta continua
+	Toggle sampled path	Mostrar u ocultar la ruta muestreada
 	Path sample step	Paso de muestreo de rutas
 	Sampled path	Ruta muestreada
 	Missed	Omitido

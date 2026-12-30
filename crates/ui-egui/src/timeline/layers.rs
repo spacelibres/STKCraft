@@ -13,7 +13,8 @@ pub(super) struct Layer {
 
 pub(super) struct ChainSummary {
     pub name: String,
-    pub route: stkcraft_engine::intervals::DurationRoute,
+    pub playback: stkcraft_engine::intervals::ChainPlayback,
+    pub mode: Option<stkcraft_engine::intervals::ChainMode>,
     /// Path order is the fixed graph order, independent of lane reordering.
     pub paths: Vec<String>,
 }

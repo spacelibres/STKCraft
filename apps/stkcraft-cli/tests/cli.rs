@@ -1274,7 +1274,10 @@ fn native_task_stdio_matches_iss_tracks_access_timeline_and_reports() {
             ("chain.access", json!({"name":"Relay","includeTransitions":true})),
             ("chain.access", json!({"name":"Relay","includeTransitions":true,"durationOrder":"longest"})),
             ("chain.access", json!({"name":"Relay","durationOrder":"shortest"})),
-            ("chain.access", json!({"name":"Relay","durationOrder":"shortest","sampleStepNs":"60000000000","includeStrandEdges":true})),
+            (
+                "chain.access",
+                json!({"name":"Relay","durationOrder":"shortest","sampleStepNs":"60000000000","includeStrandEdges":true,"cursorOffsetNs":"14400000000000"}),
+            ),
             ("chain.access", json!({"name":"Relay","durationOrder":"longest","sampleStepNs":"60000000000"})),
             ("propagate.track", json!({"name":"Cubic","frame":"ecef","sampleSeconds":37})),
             ("access.compute", json!({"from":"YARL","to":"Cubic","constraints":["los"]})),

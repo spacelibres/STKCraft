@@ -11,6 +11,7 @@ mod aer;
 mod bounds;
 mod difference;
 mod duration;
+mod graphics;
 mod intervals;
 mod layers;
 mod orientation;
@@ -1030,7 +1031,9 @@ impl StkApp {
         if same_source && let Some(index) = action.schedule_index {
             state.layers.schedule.cursor = index;
         }
-        if action.toggle {
+        if let Some(overlay) = action.overlay {
+            command = Some(overlay);
+        } else if action.toggle {
             command = Some("ui.timeline.visibility");
         } else if action.solo && (!state.layers.solo || prior == state.layers.selected) {
             // Clicking another S while isolating already moved the focus to that source.

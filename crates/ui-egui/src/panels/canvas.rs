@@ -554,7 +554,8 @@ impl StkApp {
                 "preview":engine.scenario.is_none(),"hidden":options.hidden_objects.len()},
                 "output":{"objects":result.as_ref().ok().map(|world|world.objects.len())},"error":result.is_err()})
         });
-        let result = result?;
+        let mut result = result?;
+        self.apply_chain_3d(engine, &mut result);
         let notices: Vec<_> = result
             .notices
             .iter()
@@ -861,7 +862,8 @@ impl StkApp {
         let hosts = |body, t| {
             if engine.scenario.is_some() { engine.mission_host_position(body, t) } else { scenario.body_origin_icrf(body, t) }
         };
-        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options, &resolve, &hosts);
+        let mut scene = build_map_with_options(scenario, engine.minutes, width, height, &options, &resolve, &hosts);
+        self.apply_chain_map(&engine, &mut scene, width, height);
         if scene.orientation_unavailable {
             self.pick_press = None;
             skip("orientation_unavailable");

@@ -162,6 +162,10 @@ pub struct ChainAccess {
     #[serde(default)]
     #[schemars(with = "bool")]
     include_strand_edges: Option<IgnoredAny>,
+    /// With durationOrder, return chain.frame at this canonical signed decimal TAI nanosecond offset from the scenario epoch. The stop cursor is outside all windows.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    cursor_offset_ns: Option<IgnoredAny>,
 }
 
 /// Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.
