@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.150] - 2026-12-30
+
+### Changes
+
+- P2ex · 2026-12-30 · N7 · Plan, measure and replay position and velocity differences against pinned CCSDS OEM nodes. Reclaim the current Lean build on success and error while retaining explicit evidence exports and pre-existing directories.
+
+### Migration
+
+- P2ex · Local verification only. No project format or permission changes.
+
+### Validation
+
+- P2ex · Reproduced the unavailable command on 0.1.149. Both public 00005 TEME nodes passed a recheck at 10⁻⁶ km and 10⁻⁷ km/s. Replayed 10,081 same-engine nodes over seven days each for SGP4 and J2 for coverage only. Reproduced a leaked build directory after a failed source copy.
+
+### Limitations
+
+- P2ex · Operator-declared reference. STK measurements and numerical parity remain unverified.
+
 ## [0.1.149] - 2026-12-30
 
 ### Changes

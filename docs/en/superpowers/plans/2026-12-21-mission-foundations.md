@@ -2336,3 +2336,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reproduce unavailable Chain playback without a duplicate timeline. Review read-only project scope, revision binding, recovery and output limits.
 2. Share reconstruction of Chain, continuous and sampled results in the report library. Bind browser playback to the authorized object catalog, check source identities and reuse the desktop TAI frame API.
 3. Exercise handovers, expiry, visibility, reordering, same-name views, corrupt results and denied requests. Compare Rust, web and authorized project paths. Check both histories, paired assets and rollback.
+
+### P2ex · N7 · Reproducible orbit comparison
+
+1. Freeze the satellite, source, Earth axes, time scale, grid, reference version and limits before reading an OEM.
+2. Compare original CCSDS nodes with mission states. Require exact epochs, reuse the binary64 decoder and audit the scaled norm criterion with Lean.
+3. Check published vectors, corrupted inputs and replay. External evidence stays outside git.

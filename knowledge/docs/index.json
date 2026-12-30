@@ -335,6 +335,11 @@
     "summary": "> 2026-11-09 · Consistent with the [project plan](project-plan.md): unify data and time before extending views."
   },
   {
+    "title": "N7 · Orbit state comparisons at exact epochs",
+    "path": "docs/en/orbit-comparison.md",
+    "summary": "2026-12-30 · P2ex · [中文](../orbit-comparison.md)"
+  },
+  {
     "title": "Parity checklist: Ansys STK 13.1.0 menu/command catalog",
     "path": "docs/en/parity-checklist.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -473,6 +478,11 @@
     "title": "多天体视图与标准：实施计划",
     "path": "docs/multibody-visualization-plan.md",
     "summary": "> 2026-11-09 · 与 [全局规划](project-plan.md)一致，先统一数据和时标，再扩展视图。"
+  },
+  {
+    "title": "N7 · 轨道状态逐点对测",
+    "path": "docs/orbit-comparison.md",
+    "summary": "2026-12-30 · P2ex · [English](en/orbit-comparison.md)"
   },
   {
     "title": "Parity checklist: Ansys STK 13.1.0 菜单/命令目录",
