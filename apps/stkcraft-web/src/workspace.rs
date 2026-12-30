@@ -131,6 +131,7 @@ pub(crate) struct Workspace {
     pub group: Option<u64>,
     pub camera: Camera3d,
     pub frame: Option<Frame>,
+    pub paused_minutes: Option<f64>,
     pub selected: Option<u64>,
     pub satellites: BTreeSet<u64>,
     pub hidden: BTreeSet<u64>,
@@ -238,6 +239,8 @@ impl View {
             let stop = self.scene.get("stopMinutes")?.as_f64()?;
             let minutes = preview
                 .or_else(|| self.model.as_ref().map(|m| m.cursor))
+                .or_else(|| self.light_display().and_then(|d| d.solo).map(|m| m.cursor))
+                .or(self.space.paused_minutes)
                 .or_else(|| self.scene.get("minutes")?.as_f64().filter(|x| (start..=stop).contains(x)))
                 .unwrap_or(start);
             if !(start..=stop).contains(&minutes) || !minutes.is_finite() {
@@ -403,6 +406,7 @@ impl View {
         };
         let tree_title = grip("工程对象", "tree", &format!("<small>{}</small>", self.names.len() + self.space.groups.len()));
         let inspector_title = grip("窗口与计算依据", "inspector", "");
+        let light_tools = self.light_tools();
         let timeline_title = grip("时间轴", "timeline", &resize);
         let count = self.names.len();
         let mut status = "";
@@ -415,7 +419,7 @@ impl View {
             r#"<div class="work {tree} {panel} {expanded} {maximized} {timeline_open}">{header}
         <div class="world">
         <section id="stage" aria-label="三维地固视图">
-        <div class="scene-tools">{tree_btn}{timeline}{report}<span>3D</span><span id="reference"></span><div class="fill"></div>{maximize}</div>
+        <div class="scene-tools">{tree_btn}{timeline}{report}{light_tools}<span>3D</span><span id="reference"></span><div class="fill"></div>{maximize}</div>
         <div class="viewport"><canvas id="earth" tabindex="0" aria-label="地球三维视图，左键旋转，中键平移，右键上下拖动或滚轮缩放，Home 重置"></canvas><div id="anchors"></div></div>
         <div class="camera">{camera_tools}</div>
         <div class="readout"><code id="instant"></code><span id="frame-status"></span></div></section>
@@ -492,7 +496,13 @@ impl View {
                     if chain { links.iter().any(|&(a, b, _)| a == key || b == key) } else { endpoints.is_some_and(|pair| pair.contains(&key)) };
                 let sat = self.space.satellites.contains(&key);
                 let icon = if sat { glyph!("satellite") } else { glyph!("ui-pin") };
-                pins.push_str(&format!(r#"<button class="pin" data-cmd="locate" data-object="{key}" aria-pressed="{hot}" data-linked="{linked}" data-orbit="{sat}" title="{name}" aria-label="{name}" style="left:{:.5}%;top:{:.5}%">{icon}<span>{name}</span></button>"#,x*100.,y*100.));
+                let phase = self
+                    .light_display()
+                    .filter(|d| u64::from(d.play.object_id) == key)
+                    .and_then(|d| d.phase_label(f.moment.minutes))
+                    .unwrap_or_default();
+                let caption = if phase.is_empty() { name.clone() } else { format!("<b>{name}</b>{}", phase.trim_start_matches(" · ")) };
+                pins.push_str(&format!(r#"<button class="pin" data-cmd="locate" data-object="{key}" aria-pressed="{hot}" data-linked="{linked}" data-orbit="{sat}" title="{name}{phase}" aria-label="{name}{phase}" style="left:{:.5}%;top:{:.5}%">{icon}<span>{caption}</span></button>"#,x*100.,y*100.));
                 count += 1;
             }
             if chain {

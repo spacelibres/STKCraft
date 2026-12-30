@@ -201,6 +201,8 @@ pub(super) fn tracks(
                 4. * 22.
             }
         }
+        // Leave room for all three phases and the pan handle above a floating window's lower edge.
+        Some(profiles::Profile::Lighting(..)) => 3. * if layers.compact { 19. } else { 22. },
         Some(_) => 3. * h,
         None => 0.,
     };

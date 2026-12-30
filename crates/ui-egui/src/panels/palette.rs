@@ -74,6 +74,20 @@ impl StkApp {
             let selected = self.windows.timeline && shared.lock().is_ok_and(|e| self.track_endpoint(&e, id == "ui.timeline.destination"));
             return trace(if selected { "dispatched" } else { "unavailable" });
         }
+        if id == "ui.timeline.lighting_close" {
+            if self.report_kind != "lighting" || self.panel_analysis.is_some() {
+                return trace("unavailable");
+            }
+            self.report_preview = None;
+            self.report_content.clear();
+            self.report_status = self.language.t("Report: idle").into();
+            return trace("dispatched");
+        }
+        if matches!(id, "ui.timeline.lighting" | "ui.timeline.lighting_preview") {
+            let Some(target) = self.engine.lock().ok().and_then(|e| self.orbit_target(&e).map(str::to_owned)) else { return trace("unavailable") };
+            let source = if id == "ui.timeline.lighting" { stkcraft_engine::SunSource::De440s } else { stkcraft_engine::SunSource::AnalyticPreview };
+            return trace(if self.open_lighting(&target, source) { "dispatched" } else { "unavailable" });
+        }
         if id == "ui.timeline.orbit" {
             if self.panel_analysis.is_some() || self.startup_analysis.is_some() {
                 return trace("unavailable");

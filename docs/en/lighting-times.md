@@ -1,8 +1,16 @@
 # Earth satellite lighting times
 
-2026-12-30 · P2ey · [中文](../lighting-times.md)
+2026-12-30 · P2ez · [中文](../lighting-times.md)
 
 [STK Lighting Times](https://help.agi.com/stkdevkit/Subsystems/dataProviders/Content/htmlStyles/Satellite/Reports/Lighting_Times.htm) is the interface reference for the three phase groups. The report lists intervals in time order and indexes them by sunlight, penumbra and umbra. Matched STK measurements remain unavailable.
+
+## Play intervals in the 3D view
+
+Select an Earth satellite and use the sun icon on the desktop timeline or the web 3D toolbar. The default requires verified DE440s and naif0012.tls. The warning icon explicitly requests a low precision preview marked ≈. The web view works without a saved access timeline. Closing the lighting layer preserves the current instant and existing access and chain results.
+
+All three lanes share one playhead. Hover for details. Selecting a clip seeks halfway between the upper bound of entry and the lower bound of exit. Highlighting uses estimated boundaries, including entry and excluding exit. A minimum display width keeps short penumbras visible. Read TAI durations and contact bounds from the report. Globe shading is illustrative. Satellite phase comes from the report.
+
+Recompute after changes to the project, Earth orientation or kernels. Both clients use `LightingPlayback::checked` to match the object, epoch, time range, sources, intervals and digest. The digest checks consistency. The session establishes project authorization.
 
 ## Query and export
 

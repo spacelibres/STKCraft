@@ -250,6 +250,23 @@ impl StkApp {
         let result = (|| {
             let engine = self.engine.lock().map_err(|_| self.language.t("No scenario").to_string())?;
             let mut params = json!({"kind":self.report_kind,"format":self.report_format});
+            if self.report_kind == "lighting" {
+                params = stkcraft_engine::LightingPlayback::request(&self.report_target, self.lighting_analytic, &self.report_format);
+                if matches!(output, ReportOutput::Save(_)) {
+                    let hash = self
+                        .report_preview
+                        .as_ref()
+                        .and_then(|(revision, d)| {
+                            if engine.scene_revision().as_ref() == Some(revision) && d.matches(self, &engine) {
+                                d.lighting.as_ref().map(|p| &p.digest)
+                            } else {
+                                None
+                            }
+                        })
+                        .ok_or_else(|| self.language.t("Inputs changed. Run again.").to_string())?;
+                    params["expectedContextSha256"] = json!(hash);
+                }
+            }
             if aer {
                 match self.aer_mode {
                     AerMode::Rates => params["series"] = json!("rates"),
@@ -325,6 +342,8 @@ impl StkApp {
         match result {
             Ok(job) => {
                 let draft = ReportDraft {
+                    lighting: None,
+                    lighting_analytic: self.lighting_analytic,
                     sample_s: seconds,
                     access: None,
                     orbit: None,
@@ -403,10 +422,28 @@ impl StkApp {
         let access_preview = draft.kind == "access" && matches!(output, ReportOutput::Preview);
         let lla_preview = draft.kind == "lla" && matches!(output, ReportOutput::Preview);
         let orbit_preview = draft.kind == "orbit" && matches!(output, ReportOutput::Preview);
+        let lighting_preview = draft.kind == "lighting" && matches!(output, ReportOutput::Preview);
         let aer_preview = draft.kind == "aer" && matches!(output, ReportOutput::Preview);
         // A partial worker response must not make a clickable profile available
         // or get traced as a successful preview. A valid empty table has headers.
         let result = result.and_then(|(mut value, revision)| {
+            if lighting_preview {
+                let invalid = || stkcraft_engine::EngineError::AnalysisWorker;
+                let engine = self.engine.lock().map_err(|_| invalid())?;
+                if engine.scene_revision().as_ref() != Some(&revision)
+                    || !draft.matches(self, &engine)
+                    || value.pointer("/stateContext/loadedKernelSetSha256") != Some(&json!(revision.kernel_set_sha256()))
+                    || value.pointer("/stateContext/eopSha256") != Some(&json!(revision.eop_sha256()))
+                {
+                    return Err(stkcraft_engine::EngineError::StaleAnalysis);
+                }
+                let scene = engine.scenario.as_ref().ok_or_else(invalid)?;
+                let id = scene.object(&draft.target).ok_or_else(invalid)?.id();
+                let request = stkcraft_engine::LightingPlayback::request(&draft.target, draft.lighting_analytic, &draft.format);
+                draft.lighting = Some(Arc::new(
+                    stkcraft_engine::LightingPlayback::checked(&value, &request, id, [scene.epoch, scene.start, scene.stop]).ok_or_else(invalid)?,
+                ));
+            }
             if access_preview {
                 let data = crate::analysis::AccessPreview::read(&mut value).ok_or(stkcraft_engine::EngineError::AnalysisWorker)?;
                 draft.access = Some(Arc::new(data));
@@ -502,7 +539,7 @@ impl StkApp {
             json!({"input":{"linked":draft.linked,"chart":chart,"csv":draft.format=="csv","time_scale":"TAI",
                 "access_preview":access_preview,"aer_preview":aer_preview,"aer_mode":format!("{:?}",draft.aer_mode),"lla_preview":lla_preview,"orbit_preview":orbit_preview,"sample_s":(orbit_preview||aer_preview||lla_preview).then_some(draft.sample_s)},
                 "output":result.as_ref().ok().map(|(v,r)|json!({"rows":v.get("count"),"bytes":v.get("bytes"),
-                    "context_sha256":v.pointer("/stateContext/access/contextSha256").or_else(||v.pointer("/stateContext/orbit/contextSha256")).or_else(||v.pointer("/stateContext/lla/contextSha256")),"kernel_set":r.kernel_set_sha256(),"eop":r.eop_sha256()})),
+                    "context_sha256":v.pointer("/stateContext/access/contextSha256").or_else(||v.pointer("/stateContext/orbit/contextSha256")).or_else(||v.pointer("/stateContext/lla/contextSha256")).or_else(||v.pointer("/stateContext/lighting/contextSha256")),"kernel_set":r.kernel_set_sha256(),"eop":r.eop_sha256()})),
                 "error":result.is_err()})
         });
         match result {
@@ -512,6 +549,9 @@ impl StkApp {
                     ReportOutput::Preview => {
                         if let Some(serde_json::Value::String(content)) = value.get_mut("content") {
                             self.report_content = std::mem::take(content);
+                        }
+                        if draft.lighting.is_some() {
+                            self.windows.timeline = true;
                         }
                         self.report_preview = Some((revision, draft));
                         let rows = value.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
@@ -524,6 +564,10 @@ impl StkApp {
                 };
             }
             Err(err) => {
+                if lighting_preview {
+                    self.windows.inspector = true;
+                    self.active_tab = RightTab::Report;
+                }
                 let key = if chart { "Chart export failed" } else { "Report failed" };
                 self.report_status = format!("{}: {err}", self.language.t(key));
             }
@@ -536,11 +580,12 @@ impl StkApp {
             ui.label(self.language.t("Kind"));
             let caption = |kind: &str| match kind {
                 "lla" => "LLA".to_string(),
+                "lighting" => self.language.t("Satellite lighting").into(),
                 "aer" => "AER".to_string(),
                 other => other.to_string(),
             };
             egui::ComboBox::from_id_salt("report-kind").selected_text(caption(&self.report_kind)).show_ui(ui, |ui| {
-                for kind in ["orbit", "lla", "access", "aer", "object"] {
+                for kind in ["orbit", "lla", "lighting", "access", "aer", "object"] {
                     changed |= ui.selectable_value(&mut self.report_kind, kind.to_string(), caption(kind)).changed();
                 }
             });
@@ -553,6 +598,20 @@ impl StkApp {
         let aer = self.report_kind == "aer";
         let orbit = self.report_kind == "orbit";
         let lla = self.report_kind == "lla";
+        if self.report_kind == "lighting" {
+            ui.horizontal_wrapped(|ui| {
+                let tip = self.language.t("Low precision lighting preview");
+                if tool(ui, Icon::Sun, "DE440s · naif0012.tls", true, !self.lighting_analytic).clicked() {
+                    changed |= self.lighting_analytic;
+                    self.lighting_analytic = false
+                }
+                if tool(ui, Icon::Warning, tip, true, self.lighting_analytic).clicked() {
+                    changed |= !self.lighting_analytic;
+                    self.lighting_analytic = true
+                }
+                ui.label(if self.lighting_analytic { "≈ Meeus" } else { "DE440s" }).on_hover_text(self.language.t("Unverified"));
+            });
+        }
         let pair = self.report_kind == "access" || aer;
         if pair {
             changed |= ui.checkbox(&mut self.report_use_access, self.language.t("Recompute selected track")).changed();
@@ -682,14 +741,16 @@ impl StkApp {
                 if tool(ui, Icon::Report, self.language.t("Generate"), idle, false).clicked() {
                     self.generate_report();
                 }
-                if tool(ui, Icon::Save, self.language.t("Save"), idle, false).clicked() {
+                if tool(ui, Icon::Save, self.language.t("Save"), idle && (self.report_kind != "lighting" || self.report_preview.is_some()), false)
+                    .clicked()
+                {
                     self.save_report();
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.report_save_path).desired_width(160.0));
             });
             // Keep the outcome visible above the independently scrolling
             // table, even when the timeline takes space from the inspector.
-            if lla && !self.report_status.is_empty() {
+            if (lla || self.report_kind == "lighting") && !self.report_status.is_empty() {
                 let status = egui::Label::new(&self.report_status).truncate();
                 ui.add(status).on_hover_text(&self.report_status);
             }

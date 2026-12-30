@@ -94,9 +94,8 @@ impl MissionSnapshot<'_> {
                 context["lighting"]["lskSha256"] = json!(model::LSK_SHA256);
                 context["lighting"]["tdbToTtScale"] = json!(model::TDB_TO_TT_SCALE);
             }
-            let mut h = Sha256::new();
-            serde_json::to_writer(&mut h, &(&context, &data.intervals, &data.sections)).map_err(|_| EngineError::AnalysisWorker)?;
-            context["lighting"]["contextSha256"] = json!(format!("{:x}", h.finalize()));
+            let hash = stkcraft_report::lighting::context_digest(&context, &data.intervals, &data.sections).ok_or(EngineError::AnalysisWorker)?;
+            context["lighting"]["contextSha256"] = Value::String(hash);
             Ok(LightingTimes { solution, table: data, state_context: context })
         })();
         function_result("engine::MissionSnapshot::lighting_times", || {

@@ -25,6 +25,12 @@
 
 [![网页工作区中 ISS 与两座地面站的实时连线，以及完整链路、连续选路和 300 秒采样轨](docs/screenshots/web-chain.png)](docs/screenshots/web-chain.png)
 
+**卫星光照** 选中地球卫星，点击太阳图标。点击日照、半影或本影片段，三维视图会跳到片段内部。图中使用历史 ISS 轨道样例和 DE440s。详见[数据来源与精度限制](docs/lighting-times.md)。
+
+| 桌面 · 日照 | 网页 · 本影 |
+| :--- | :--- |
+| [![ISS 在三维轨道上的位置和当前日照时段](docs/screenshots/zh-lighting.png)](docs/screenshots/zh-lighting.png) | [![选中本影片段后，卫星标签和浮动时间轴指向同一时刻](docs/screenshots/web-lighting.png)](docs/screenshots/web-lighting.png) |
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |

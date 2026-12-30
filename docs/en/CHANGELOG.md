@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.152] - 2026-12-30
+
+### Changes
+
+- P2ez · 2026-12-30 · F5 / F7 · Share a Rust interval validator and three lighting lanes across Web and desktop with the existing 3D clock.
+
+### Migration
+
+- P2ez · Project format and analysis permissions stay unchanged. DE440s and LSK verification remain the default. Low precision preview requires explicit selection.
+
+### Validation
+
+- P2ez · Desktop pointer and web regressions covered standalone playback, chain overlays, source changes, invalidation and closing. An independent Rust consumer captured both desktop languages and the browser with all three lanes visible at 390×844. Two isolated web builds matched. STK accuracy remains unmeasured and brief grazing events can be missed.
+
+### Limitations
+
+- P2ez · Earth occultation only. Sampling can miss brief grazing events. Numerical agreement with STK remains unmeasured.
+
 ## [0.1.151] - 2026-12-30
 
 ### Changes

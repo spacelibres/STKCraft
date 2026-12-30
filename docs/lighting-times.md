@@ -1,8 +1,16 @@
 # 地球卫星光照时段
 
-2026-12-30 · P2ey · [English](en/lighting-times.md)
+2026-12-30 · P2ez · [English](en/lighting-times.md)
 
 [STK Lighting Times](https://help.agi.com/stkdevkit/Subsystems/dataProviders/Content/htmlStyles/Satellite/Reports/Lighting_Times.htm) 是三类光照时段的接口参考。这里按时间排列区间，另按日照、半影、本影分组。暂未与 STK 做同条件实测。
+
+## 在三维场景中回放
+
+选中地球卫星，在桌面时间轴或网页三维工具栏点击太阳图标。默认要求已核验的 DE440s 与 naif0012.tls。只有主动点击警告图标才会使用标有 ≈ 的低精度解析预览。网页无需预先保存访问轨道。关闭光照轨保留当前时刻，原有访问与链路分析结果保持不变。
+
+三条轨道共享同一根时间游标。悬停查看区间详情，点击时跳到起点上界与终点下界的中间。当前高亮使用估计边界，含起点、不含终点。极短的半影保留最小可见宽度，测量时请查报告的 TAI 时长和边界范围。地球纹理明暗仅供定位，卫星光照以报告为准。
+
+工程、地球定向或内核发生变化后，请重新计算。两个客户端都用 `LightingPlayback::checked` 校验对象、历元、时段、来源、区间与摘要。摘要只检查数据一致性，工程授权由会话负责。
 
 ## 查询和导出
 

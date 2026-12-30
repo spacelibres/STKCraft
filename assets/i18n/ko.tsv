@@ -490,6 +490,12 @@
 	Position	위치
 	Velocity	속도
 	LLA position	위도·경도·타원체고
+	Satellite lighting	위성 일조
+	Low precision lighting preview	저정밀 일조 미리 보기
+	Close lighting tracks	일조 트랙 닫기
+	Sunlight	햇빛
+	Penumbra	반그림자
+	Umbra	본그림자
 	LLA rates	위도·경도·타원체고 변화율
 	Velocity heading	속도 방위각과 고도각
 	Speed magnitudes	속력·수평 속력·직하점 속력

@@ -2348,3 +2348,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Review the three lighting groups, boundaries and duration in the STK report. Reproduce rejection of this report kind.
 2. Reuse simultaneous geocentric states, solar ephemerides and the dual cone geometry. Check each identity and refine observed changes in TAI nanoseconds, keeping both penumbras.
 3. Use independent geometry, published orbit inputs, pinned kernels and negative cases across Rust, commands, MCP, authorized projects and exports. Check the classification conditions in Lean.
+
+### P2ez · Lighting playback
+
+1. Validate project identity, provenance and the three phase groups in the Rust report layer. Keep the solver on the existing back end.
+2. Show sunlight, penumbra and umbra on separate lanes in the floating timeline on both clients. Use the existing playhead and preserve access tracks and statistics.
+3. Test stale revisions, mismatched and missing ephemerides, boundaries, zoom and 3D synchronization. Inspect both rendered clients.

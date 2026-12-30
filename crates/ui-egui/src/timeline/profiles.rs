@@ -5,6 +5,7 @@ use stkcraft_trace::function_result;
 
 #[derive(Clone, Copy)]
 pub(super) enum Profile<'a> {
+    Lighting(&'a stkcraft_engine::LightingPlayback, Language, f64),
     Aer(&'a [AerSample]),
     Rates(&'a [AerRateSample]),
     Summary(&'a [stkcraft_engine::AerPassSummary]),
@@ -28,6 +29,14 @@ pub(super) fn draw(
     let mut hovered = None;
     let mut closest = 8.0;
     let (count, axes, labels, bounds, unit) = match data {
+        Profile::Lighting(play, lang, minutes) => {
+            let hit = super::lighting::draw(p, area, left, axis, view, (play, lang, minutes), pointer);
+            function_result(
+                "ui::timeline::profiles::draw",
+                || json!({"input":{"lighting":play.digest,"viewport":view,"tai_min":minutes},"output":{"hovered_min":hit.as_ref().map(|s|s.0)}}),
+            );
+            return hit;
+        }
         Profile::Summary(rows) => {
             let hit = super::summary::markers(p, area, left, axis, view, rows, pointer);
             function_result(
@@ -96,7 +105,7 @@ pub(super) fn draw(
         let mut prior: Option<(usize, f64, egui::Pos2)> = None;
         for i in 0..count {
             let (minutes, window, value) = match data {
-                Profile::Summary(_) => return None,
+                Profile::Summary(_) | Profile::Lighting(..) => return None,
                 Profile::Aer(rows) => {
                     let row = rows.get(i)?;
                     (
@@ -169,7 +178,7 @@ pub(super) fn draw(
         }
     }
     let sample = hovered.and_then(|i| match data {
-        Profile::Summary(_) => None,
+        Profile::Summary(_) | Profile::Lighting(..) => None,
         Profile::Aer(rows) => {
             let s = rows.get(i)?;
             let az = s.azimuth_deg.map(|a| format!("{a:.4}°")).unwrap_or_else(|| "—".into());

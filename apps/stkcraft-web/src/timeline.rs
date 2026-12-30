@@ -123,6 +123,42 @@ pub fn common(view: &Value) -> Option<(u64, usize)> {
     result
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Clock {
+    pub start: f64,
+    pub stop: f64,
+    pub cursor: f64,
+    pub left: f64,
+    pub zoom: u8,
+}
+
+impl Clock {
+    pub fn span(self) -> f64 {
+        let width = (self.stop - self.start) * 2f64.powi(-i32::from(self.zoom));
+        function_result(
+            "web::timeline::Clock::span",
+            || json!({"input":{"start_tai_min":self.start,"stop_tai_min":self.stop,"zoom":self.zoom},"output":{"span_tai_min":width}}),
+        );
+        width
+    }
+    pub fn seek(&mut self, at: f64, zoom: u8) {
+        let ok = at.is_finite() && zoom <= 12;
+        if ok {
+            let change = self.zoom != zoom;
+            self.cursor = at.clamp(self.start, self.stop);
+            self.zoom = zoom;
+            let span = self.span();
+            if change || self.cursor < self.left || self.cursor > self.left + span {
+                self.left = (self.cursor - span / 2.).clamp(self.start, (self.stop - span).max(self.start));
+            }
+        }
+        function_result(
+            "web::timeline::Clock::seek",
+            || json!({"input":{"tai_min":at,"zoom":zoom},"output":{"cursor_tai_min":self.cursor,"left_tai_min":self.left},"error":!ok}),
+        );
+    }
+}
+
 impl Timeline {
     /// Validate the complete saved view, source identities and finite window
     /// bounds before any screen coordinates or statistics can be displayed.
@@ -514,28 +550,30 @@ impl Timeline {
         dest.is_some()
     }
 
+    pub fn clock(&self) -> Clock {
+        let clock = Clock { start: self.start, stop: self.stop, cursor: self.cursor, left: self.left, zoom: self.zoom };
+        function_result(
+            "web::Timeline::clock",
+            || json!({"input":{"cursor_tai_min":self.cursor},"output":{"zoom":clock.zoom,"left_tai_min":clock.left}}),
+        );
+        clock
+    }
     pub fn span(&self) -> f64 {
-        let width = (self.stop - self.start) * 2f64.powi(-i32::from(self.zoom));
+        let width = self.clock().span();
         function_result("web::Timeline::span", || json!({"input":{"zoom":self.zoom},"output":{"width_tai_min":width}}));
         width
     }
     pub fn seek(&mut self, minutes: f64, zoom: u8) {
-        let ok = minutes.is_finite() && zoom <= 12;
-        if ok {
-            self.cursor = minutes.clamp(self.start, self.stop);
-            let change = self.zoom != zoom;
-            self.zoom = zoom;
-            let span = self.span();
-            if change || self.cursor < self.left || self.cursor > self.left + span {
-                self.left = (self.cursor - span / 2.).clamp(self.start, (self.stop - span).max(self.start));
-            }
-        }
+        let mut m = self.clock();
+        m.seek(minutes, zoom);
+        self.left = m.left;
+        self.cursor = m.cursor;
+        self.zoom = m.zoom;
         function_result(
             "web::Timeline::seek",
-            || json!({"input":{"tai_minutes":minutes,"zoom":zoom},"output":{"tai_minutes":self.cursor,"left_tai_min":self.left},"error":!ok}),
+            || json!({"input":{"tai_minutes":minutes,"zoom":zoom},"output":{"tai_minutes":self.cursor,"left_tai_min":self.left},"error":!minutes.is_finite()||zoom>12}),
         );
     }
-
     pub fn jump(&mut self, next: bool) {
         let mut choice: Option<(usize, f64)> = None;
         let derived = self.selected >= self.tracks.len();

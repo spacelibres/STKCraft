@@ -180,6 +180,11 @@ async fn load(client: &mut BrowserClient) -> Result<()> {
         }
         edit(|v| {
             v.clear();
+            v.lighting_supported = s
+                .capabilities
+                .commands
+                .iter()
+                .any(|cmd| cmd.id == "report.preview" && cmd.task && cmd.input_schema.pointer("/properties/sunSource").is_some());
             v.views = std::mem::take(views);
             catalog.install(v);
             v.scene = scene.result;
@@ -187,7 +192,9 @@ async fn load(client: &mut BrowserClient) -> Result<()> {
             v.version = s.capabilities.software_version.clone();
             v.pick = 0;
             v.minimum = 0;
-            v.status = if v.views.is_empty() {
+            v.status = if v.views.is_empty() && v.lighting_supported && !v.space.satellites.is_empty() {
+                "选择卫星，点击太阳图标计算光照时段。"
+            } else if v.views.is_empty() {
                 "工程中没有已保存的时间轴或可计算的链路。"
             } else {
                 "选择时间轴或链路，计算当前场景的可见窗口。"
@@ -220,7 +227,7 @@ fn progress_text(p: &Progress, sequence: Option<u64>, stopping: bool) {
     );
 }
 
-async fn run(client: &mut BrowserClient, resume: bool, fields: Option<Map<String, Value>>) -> Result<()> {
+async fn run(client: &mut BrowserClient, resume: bool, fields: Option<Map<String, Value>>, light: Option<Value>) -> Result<()> {
     let indexed = fields.is_some();
     let result = async {
         let mut recovery = edit(|v| {
@@ -230,9 +237,16 @@ async fn run(client: &mut BrowserClient, resume: bool, fields: Option<Map<String
             if resume {
                 return v.pending.clone().ok_or(Error::Protocol);
             }
-            let method = v.compute_method();
+            let method = if light.is_some() { "report.preview" } else { v.compute_method() };
             let schema = &client.session().capabilities.commands.iter().find(|c| c.id == method && c.task).ok_or(Error::Protocol)?.input_schema;
-            let params = v.compute_params(schema, fields).ok_or(Error::Protocol)?;
+            let params = if let Some(p) = light {
+                if v.lighting_request(p["sunSource"] == "analyticPreview").as_ref() != Some(&p) || fields.is_some() {
+                    return Err(Error::Protocol);
+                }
+                p
+            } else {
+                v.compute_params(schema, fields).ok_or(Error::Protocol)?
+            };
             let req = command(client, method, params)?;
             let recovery = remote::Recovery::new(client.session(), req).ok_or(Error::Protocol)?;
             v.pending = Some(recovery.clone());
@@ -377,9 +391,11 @@ async fn follow(client: &mut BrowserClient, recovery: &mut remote::Recovery, res
     result
 }
 
-pub(super) fn begin(refresh: bool, resume: bool, fields: Option<Map<String, Value>>) {
+pub(super) fn begin(refresh: bool, resume: bool, fields: Option<Map<String, Value>>, light: Option<Value>) {
     let indexed = fields.is_some();
-    let started = !(indexed && (refresh || resume)) && edit(|v| v.start(refresh, resume)) == Some(true);
+    let is_light = light.is_some();
+    let started =
+        !(is_light && (refresh || resume || indexed)) && !(indexed && (refresh || resume)) && edit(|v| v.start(refresh, resume)) == Some(true);
     if started {
         render();
         spawn_local(async move {
@@ -394,13 +410,17 @@ pub(super) fn begin(refresh: bool, resume: bool, fields: Option<Map<String, Valu
             }
             let result = match if edit(|v| v.space.inflight) == Some(false) { BrowserClient::connect().await } else { Err(Error::Transport) } {
                 Ok(mut c) if refresh => load(&mut c).await,
-                Ok(mut c) => run(&mut c, resume, fields).await,
+                Ok(mut c) => run(&mut c, resume, fields, light).await,
                 Err(e) => Err(e),
             };
             edit(|v| {
                 v.busy = false;
                 v.failed = result.is_err();
                 let resumable = matches!(&result, Err(Error::Transport)) || matches!(&result,Err(Error::Remote(s)) if s=="session_unavailable");
+                if !resumable && matches!(result, Err(Error::Protocol)) {
+                    v.light = None;
+                    v.space.frame = None;
+                }
                 if !resumable {
                     v.pending = None
                 }
@@ -412,6 +432,7 @@ pub(super) fn begin(refresh: bool, resume: bool, fields: Option<Map<String, Valu
                         Error::Remote(s) if s == "analysis_busy" => "后台已有分析任务。请在原客户端读取终态后再计算。",
                         Error::Remote(s) if s == "request_conflict" => "请求编号冲突。请刷新会话后核对场景。",
                         Error::Remote(s) if s == "session_unavailable" => "会话暂时繁忙，请重连。",
+                        Error::Remote(_) if is_light => "光照计算未完成。请核对地球卫星、轨道时段与太阳星历，DE440s 需要配套的 LSK。",
                         Error::Remote(_) => "后台未返回有效结果。请核对场景、数据绑定和分析区间。",
                     }
                     .into();
@@ -481,6 +502,42 @@ fn controls(node: &Element, cmd: &str, event: &Event) -> Option<()> {
         if cmd == "cancel" && v.busy {
             v.cancel = true;
             v.status = "正在请求取消…".into();
+            return Some(());
+        }
+        if cmd == "light-close" {
+            if v.busy || v.pending.is_some() {
+                return None;
+            }
+            v.close_lighting();
+
+            return Some(());
+        }
+        if cmd == "light-clip" {
+            if !node.is_connected() || v.busy || v.pending.is_some() {
+                return None;
+            }
+            return v.light_seek(node.get_attribute("data-index")?.parse().ok()?).then_some(());
+        }
+        if v.model.is_none() && v.light_display().is_some() {
+            let clock = v.light.as_mut()?.solo.as_mut()?;
+            v.playing = cmd == "play" && !v.playing;
+            match cmd {
+                "play" if clock.cursor >= clock.stop => clock.seek(clock.start, clock.zoom),
+                "play" => {}
+                "home" => clock.seek(clock.start, clock.zoom),
+                "in" => clock.seek(clock.cursor, (clock.zoom + 1).min(12)),
+                "out" => clock.seek(clock.cursor, clock.zoom.saturating_sub(1)),
+                "fit" => clock.seek(clock.cursor, 0),
+                "seek" => {
+                    let rect = node.get_bounding_client_rect();
+                    if rect.width() <= 0. {
+                        return None;
+                    }
+                    let at = f64::from(event.dyn_ref::<MouseEvent>()?.client_x());
+                    clock.seek(clock.left + clock.span() * ((at - rect.left()) / rect.width()).clamp(0., 1.), clock.zoom)
+                }
+                _ => return None,
+            }
             return Some(());
         }
         if cmd.starts_with("chain-") {
@@ -788,19 +845,26 @@ fn click(event: Event) {
         let node = event.target()?.dyn_into::<Element>().ok()?.closest("[data-cmd]").ok()??;
         let action = node.get_attribute("data-cmd")?;
         match action.as_str() {
-            "refresh" => begin(true, false, None),
-            "resume" => begin(false, true, None),
+            "lighting" | "lighting-preview" => {
+                if !node.is_connected() || node.has_attribute("disabled") {
+                    return None;
+                }
+                let p = edit(|v| v.lighting_request(action == "lighting-preview"))??;
+                begin(false, false, None, Some(p));
+            }
+            "refresh" => begin(true, false, None, None),
+            "resume" => begin(false, true, None, None),
             "compute" => {
                 edit(|v| {
                     v.space.windows.timeline = true;
                     v.space.windows.front = Some(stkcraft_render::workspace::Panel::Timeline);
                 });
-                begin(false, false, None);
+                begin(false, false, None, None);
             }
             "indexed" => {
                 // Freeze the selection before the asynchronous handshake.
                 let fields = edit(|v| v.index_fields())??;
-                begin(false, false, Some(fields))
+                begin(false, false, Some(fields), None)
             }
             "download" => download()?,
             cmd if cmd.starts_with("ui.camera.") => {
@@ -874,6 +938,23 @@ fn position(fraction: Option<f64>) {
             if fraction.is_none() && !v.playing {
                 return None;
             }
+            if v.model.is_none() {
+                let m = v.light.as_mut()?.solo.as_mut()?;
+                let left = m.left;
+                let at = fraction.map_or(m.cursor + m.span() / 600., |x| m.start + (m.stop - m.start) * x);
+                m.seek(at, m.zoom);
+                if fraction.is_some() || m.cursor >= m.stop {
+                    v.playing = false
+                }
+                return Some((
+                    m.cursor,
+                    (m.cursor - m.left) / m.span(),
+                    (m.cursor - m.start) / (m.stop - m.start),
+                    m.left != left || !v.playing && fraction.is_none(),
+                    None,
+                    false,
+                ));
+            }
             let m = v.model.as_mut()?;
             let left = m.left;
             let previous = m.cursor_row()?.1;
@@ -930,6 +1011,14 @@ fn position(fraction: Option<f64>) {
             if expanded && let Some(event) = windows.query_selector(".event").ok()? {
                 event.set_attribute("open", "").ok()?;
             }
+        }
+        if let Some(old) = doc.query_selector(".light-clip[aria-current=true]").ok()? {
+            old.set_attribute("aria-current", "false").ok()?
+        }
+        if let Some(i) = edit(|v| v.light_display()?.play.active(t)).flatten()
+            && let Some(el) = doc.query_selector(&format!(".light-clip[data-index='{i}']")).ok()?
+        {
+            el.set_attribute("aria-current", "true").ok()?
         }
         if let Some(el) = doc.query_selector("tr.current").ok()? {
             el.set_class_name("");

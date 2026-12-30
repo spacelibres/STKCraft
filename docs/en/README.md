@@ -25,6 +25,12 @@
 
 [![The web workspace showing live ISS relay links above the complete, continuous and 300-second sampled lanes](../screenshots/web-chain.png)](../screenshots/web-chain.png)
 
+**Satellite lighting** Select an Earth satellite and choose the sun icon. Click a sunlight, penumbra or umbra interval to move the 3D view inside that interval. Both captures use the historical ISS sample and DE440s. See [sources and limits](lighting-times.md).
+
+| Desktop · sunlight | Web · umbra |
+| :--- | :--- |
+| [![ISS orbit and the active sunlight interval](../screenshots/en-lighting.png)](../screenshots/en-lighting.png) | [![The selected umbra interval and the ISS label at the same instant](../screenshots/web-lighting.png)](../screenshots/web-lighting.png) |
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |
