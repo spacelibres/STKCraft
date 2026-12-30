@@ -2342,3 +2342,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Freeze the satellite, source, Earth axes, time scale, grid, reference version and limits before reading an OEM.
 2. Compare original CCSDS nodes with mission states. Require exact epochs, reuse the binary64 decoder and audit the scaled norm criterion with Lean.
 3. Check published vectors, corrupted inputs and replay. External evidence stays outside git.
+
+### P2ey · Satellite lighting intervals
+
+1. Review the three lighting groups, boundaries and duration in the STK report. Reproduce rejection of this report kind.
+2. Reuse simultaneous geocentric states, solar ephemerides and the dual cone geometry. Check each identity and refine observed changes in TAI nanoseconds, keeping both penumbras.
+3. Use independent geometry, published orbit inputs, pinned kernels and negative cases across Rust, commands, MCP, authorized projects and exports. Check the classification conditions in Lean.

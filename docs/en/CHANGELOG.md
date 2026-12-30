@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.151] - 2026-12-30
+
+### Changes
+
+- P2ey · 2026-12-30 · F5 / F7 · Add Earth satellite sunlight, penumbra and umbra intervals using the mission snapshot and shared radiation pressure shadow geometry.
+
+### Migration
+
+- P2ey · Project storage is unchanged. Require pinned DE440s and LSK by default. Select low-precision preview explicitly.
+
+### Validation
+
+- P2ey · An independent Rust consumer matched 21 intervals across SDK, commands, MCP and CSV for a 12-hour Vanguard case with pinned DE440s and LSK. Lean checked the angular contact inequalities.
+
+### Limitations
+
+- P2ey · Spherical Earth and geometric Sun. Lunar occultation and atmosphere are excluded. Sampling can miss short events. Numerical parity with STK remains unmeasured.
+
 ## [0.1.150] - 2026-12-30
 
 ### Changes

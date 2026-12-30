@@ -24,3 +24,15 @@ pub const SUN_RADIUS_KM: f64 = 695_700.;
 pub const SOLAR_IRRADIANCE_W_M2: f64 = 1361.;
 pub const LIGHT_SPEED_M_S: f64 = 299_792_458.;
 pub const PRESSURE_AT_AU_N_M2: f64 = SOLAR_IRRADIANCE_W_M2 / LIGHT_SPEED_M_S;
+
+/// Geometric states of the solar disk, including annular overlap as partial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lighting {
+    Sunlight,
+    Penumbra,
+    Umbra,
+}
+
+pub const LIGHTING_ID: &str = "earth-lighting-dual-cone-v1";
+pub const LIGHTING_LEMMA: &str = "Stkcraft.earth_lighting";

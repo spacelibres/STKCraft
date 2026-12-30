@@ -14,7 +14,9 @@ pub use project::{NativeProjectError, ProjectOems, ProjectSources};
 pub mod compute;
 pub use compute::LocalClient;
 pub use stkcraft_modules as modules;
+mod lighting;
 mod lla;
+pub use lighting::{LightingTimes, SunSource};
 mod track;
 pub use analysis::{AnalysisJob, CompletedAnalysis, PendingAnalysis};
 pub use lla::{LlaPoint, LlaSample, LlaTrack};
@@ -3267,6 +3269,19 @@ impl Engine {
     // belong to the same model even if another kernel was loaded later.
     fn lunisolar_source(&self, options: &HpopOptions) -> Result<stkcraft_astro::LunisolarSource<'_>, ScenarioError> {
         use crate::modules::propagation::lunisolar as model;
+        let result = self.verified_solar_source();
+        stkcraft_trace::function_result("engine::Engine::lunisolar_source", || {
+            json!({
+                "input":{"model":model::ID,"srp":options.srp,"third_body":options.third_body,"kernels":self.kernels.len()},
+                "output":result.as_ref().ok().map(|source|json!({"source":source.name(),"spk_sha256":model::SPK_SHA256,
+                    "lsk_sha256":model::LSK_SHA256,"gm_sha256":model::GM_SHA256})),"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    fn verified_solar_source(&self) -> Result<stkcraft_astro::LunisolarSource<'_>, ScenarioError> {
+        use crate::modules::propagation::lunisolar as model;
         let result = (|| {
             let spk = self
                 .kernels
@@ -3275,19 +3290,20 @@ impl Engine {
                     KernelData::Spk(spk) if spk.verified_sha256() == Some(model::SPK_SHA256) && spk.frame1_axes() == Frame::Icrf => Some(spk),
                     _ => None,
                 })
-                .ok_or_else(|| ScenarioError::InvalidValue("HPOP requires verified DE440s (de440s.bsp) on ICRF axes".into()))?;
-            let lsk =
-                self.kernel_time_model().map_err(|_| ScenarioError::InvalidValue("HPOP requires verified naif0012.tls as the active LSK".into()))?;
+                .ok_or_else(|| ScenarioError::InvalidValue("solar model requires verified DE440s (de440s.bsp) on ICRF axes".into()))?;
+            let lsk = self
+                .kernel_time_model()
+                .map_err(|_| ScenarioError::InvalidValue("solar model requires verified naif0012.tls as the active LSK".into()))?;
             if lsk.sha256 != model::LSK_SHA256 {
-                return Err(ScenarioError::InvalidValue("HPOP requires naif0012.tls as the active LSK".into()));
+                return Err(ScenarioError::InvalidValue("solar model requires naif0012.tls as the active LSK".into()));
             }
             Ok(stkcraft_astro::LunisolarSource::De440s { spk, time: lsk.model })
         })();
-        stkcraft_trace::function_result("engine::Engine::lunisolar_source", || {
+        stkcraft_trace::function_result("engine::Engine::verified_solar_source", || {
             json!({
-                "input":{"model":model::ID,"srp":options.srp,"third_body":options.third_body,"kernels":self.kernels.len()},
+                "input":{"frame":"ICRF","kernels":self.kernels.len()},
                 "output":result.as_ref().ok().map(|source|json!({"source":source.name(),"spk_sha256":model::SPK_SHA256,
-                    "lsk_sha256":model::LSK_SHA256,"gm_sha256":model::GM_SHA256})),"error":result.is_err()
+                    "lsk_sha256":model::LSK_SHA256})),"error":result.is_err()
             })
         });
         result

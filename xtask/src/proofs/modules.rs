@@ -1,5 +1,6 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 16] = [
+pub(super) const AUDITS: [(&str, &str); 17] = [
+    (stkcraft_modules::propagation::lunisolar::LIGHTING_LEMMA, EARTH_LIGHTING),
     ("Stkcraft.module_orbit_residual", ORBIT_RESIDUAL),
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
@@ -17,6 +18,30 @@ pub(super) const AUDITS: [(&str, &str); 16] = [
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
     (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+// With Earth in front, a positive solar semi-angle separates the two
+// full phases. The middle condition includes annular overlap.
+const EARTH_LIGHTING: &str = r"
+namespace Stkcraft
+
+theorem earth_lighting (a b c : ℝ) (ha : 0 < a) :
+    (a + b ≤ c ↔ a ≤ c - b) ∧
+    (a + c ≤ b ↔ c - b ≤ -a) ∧
+    (¬ (a + b ≤ c) ∧ ¬ (a + c ≤ b) ↔ -a < c - b ∧ c - b < a) ∧
+    ¬ (a + b ≤ c ∧ a + c ≤ b) ∧
+    (c = b → c < a + b ∧ b < a + c) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · constructor <;> intro h <;> linarith
+  · constructor <;> intro h <;> linarith
+  · simp only [not_le]
+    constructor <;> rintro ⟨h, k⟩ <;> constructor <;> linarith
+  · rintro ⟨h, k⟩
+    linarith
+  · intro h
+    constructor <;> linarith
+
+end Stkcraft
+";
 
 // The Rust verifier subtracts and squares the integer coefficients before rounding.
 // u is the shared positive unit. This statement assumes correctly decoded operands.

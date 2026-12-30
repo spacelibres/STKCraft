@@ -81,9 +81,9 @@ const MCP_TOOLS: &[(&str, &str)] = &[
     ),
     (
         "report.preview",
-        "Preview orbit, WGS84 LLA, access, geometric AER, AER rates, pass summaries or object data in memory. Check stateContext.geodetic for LLA. Distinguish access.geometry from aer.geometry in stateContext.",
+        "Preview orbit, lighting, WGS84 LLA, access, geometric AER, AER rates, pass summaries or object data in memory. Check stateContext.lighting for the solar source and stateContext.geodetic for LLA. Distinguish access.geometry from aer.geometry in stateContext.",
     ),
-    ("report.generate", "Generate an orbit, WGS84 LLA, access, AER or object report as text, CSV or a file."),
+    ("report.generate", "Generate an orbit, lighting, WGS84 LLA, access, AER or object report as text, CSV or a file."),
     ("kernel.list", "Inspect SPICE sources. Paths are omitted. Use summary=true for the ordered digest without segment arrays."),
     (
         "kernel.constants",

@@ -195,7 +195,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ex",
+        "planRevision":"P2ey",
         "updated":"2026-12-30"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -427,6 +427,10 @@ pub fn catalog() -> Value {
                   "timeSystems":["UTC","TAI","TT","GPS"],"center":"EARTH","frame":"ICRF","frameEpoch":false,"mcpDelivery":false}}}},
         "identity":{"binding":"privateService"}
     });
+    routes["geometry"]["lighting"] = json!({"id":lunisolar::LIGHTING_ID,"theorem":lunisolar::LIGHTING_LEMMA,"scope":"angular contact inequalities only",
+                "earth":"sphere at WGS84 equatorial radius","sunRadiusKm":lunisolar::SUN_RADIUS_KM,"lightTime":false,
+                "defaultSunSource":"de440s","spkSha256":lunisolar::SPK_SHA256,"lskSha256":lunisolar::LSK_SHA256,
+                "optionalSunSource":"analyticPreview","analyticFallback":false,"certified":false});
     for (domain, repo, digest) in releases::PUBLIC {
         if let Some(route) = routes.get_mut(domain)
             && let Some(rev) = route.get("revision").and_then(Value::as_str)

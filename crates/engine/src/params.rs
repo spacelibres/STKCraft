@@ -544,17 +544,21 @@ pub struct AccessCompute {
 // Flattening a common struct would weaken serde's unknown-field checks.
 macro_rules! report_parameters {
     ($name:ident $(, $path:ident)?) => {
-        /// Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.
+        /// Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.
         #[derive(Deserialize, JsonSchema)]
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         pub struct $name {
-            /// Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.
+            /// Choose orbit, lighting (Earth satellite sunlight, penumbra, umbra), lla (WGS84 rates and velocity heading), access, aer or object.
             #[schemars(with = "String")]
             kind: Option<IgnoredAny>,
             /// Object the report is about.
             #[serde(default)]
             #[schemars(with = "String")]
             target: Option<IgnoredAny>,
+            /// Lighting only. Defaults to pinned de440s with naif0012.tls. Explicit analyticPreview is low precision.
+            #[serde(default)]
+            #[schemars(with = "crate::lighting::SunSource")]
+            sun_source: Option<IgnoredAny>,
             /// Report start in signed minutes from the scenario epoch. Defaults to scenario start.
             #[serde(default)]
             #[schemars(with = "f64")]
@@ -589,15 +593,15 @@ macro_rules! report_parameters {
             #[serde(default)]
             #[schemars(with = "f64")]
             sample_seconds: Option<IgnoredAny>,
-            /// Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.
+            /// Require the lighting, LLA or recomputed access context SHA-256. AER uses the access context. For access, supplied windows must also match every recomputed endpoint.
             #[serde(default)]
             #[schemars(with = "String")]
             expected_context_sha256: Option<IgnoredAny>,
-            /// Access search step, seconds. Independent of AER report cadence.
+            /// Access or lighting search step in seconds. Lighting discovery caps the step at 60 s.
             #[serde(default)]
             #[schemars(with = "f64")]
             step_seconds: Option<IgnoredAny>,
-            /// Access event time tolerance, seconds.
+            /// Access or lighting event bracket tolerance in seconds.
             #[serde(default)]
             #[schemars(with = "f64")]
             tolerance_seconds: Option<IgnoredAny>,

@@ -8,6 +8,7 @@ use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_for_body};
 use thiserror::Error;
 
+pub mod lighting;
 mod search;
 mod timing;
 use search::Sample;
