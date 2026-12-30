@@ -1225,6 +1225,47 @@ fn timeline_property_draft_cannot_write_to_a_replacement_with_the_same_name() {
 }
 
 #[test]
+fn light_theme_keeps_the_model_notice_on_a_contrasting_surface() {
+    let (mut app, ctx) = fixture();
+    app.view = View::Globe;
+    let original = crate::theme::active();
+    crate::theme::apply(&ctx, crate::theme::ThemePref::Light);
+    app.refresh_spice_positions();
+    let mut draw = |time| {
+        ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(900., 900.))),
+                ..Default::default()
+            },
+            |ui| app.draw_universe_canvas(ui),
+        )
+    };
+    // Allow the floating area's fade-in to finish before checking opacity.
+    draw(0.).textures_delta.clear();
+    let mut screen = draw(1.);
+    screen.textures_delta.clear();
+    crate::theme::set_active(original);
+    let note = screen
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().contains("EOP") => Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        })
+        .expect("EOP model warning");
+    let surfaces: Vec<_> = screen
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.contains(note) => Some((r.fill, r.rect)),
+            _ => None,
+        })
+        .collect();
+    assert!(surfaces.iter().any(|(fill, r)| *fill == Tokens::LIGHT.panel && r.height() < 48.), "{surfaces:?} at {note:?}");
+}
+
+#[test]
 fn timeline_globe_picks_a_visible_mission_anchor() {
     let (mut app, ctx) = fixture();
     app.view = View::Globe;
@@ -1327,13 +1368,31 @@ fn chain_editor_submits_the_saved_graph_and_reuses_the_actual_timeline() {
     let mut corrupted = reply.clone();
     corrupted["chain"]["routing"]["handoverCount"] = json!(777);
     use stkcraft_engine::intervals::DurationOrder;
-    app.finish_timeline_view(Ok((corrupted, rev.clone())), Some(DurationOrder::Longest));
+    app.finish_timeline_view(Ok((corrupted, rev.clone())), Some((DurationOrder::Longest, None)));
     assert!(!app.timeline.view_status.is_empty());
-    app.finish_timeline_view(Ok((reply, rev)), Some(DurationOrder::Shortest));
+    app.finish_timeline_view(Ok((reply.clone(), rev.clone())), Some((DurationOrder::Shortest, None)));
     assert!(!app.timeline.view_status.is_empty());
     assert!(frame(&mut app, &ctx, vec![]).has("Shortest remaining path"));
     let props = panel(&mut app, &ctx, StkApp::draw_properties, vec![]);
     assert!(props.has("Goldstone") && props.has("Madrid"));
+    use stkcraft_engine::intervals::StrandGrid;
+    let grid = StrandGrid { step_ns: 60_000_000_000, include_edges: false };
+    assert!(!app.open_chain_with_grid("Relay", DurationOrder::Longest, Some(StrandGrid { step_ns: 5, ..grid })));
+    app.run_command("ui.timeline.chain_grid");
+    crate::tests::finish_panel_analysis(&mut app);
+    assert_eq!(app.timeline.route_grid, Some(grid));
+    assert!(frame(&mut app, &ctx, vec![]).has("Sampled path · 60 s"), "{}", app.timeline.view_status);
+    assert!(frame(&mut app, &ctx, vec![]).has("Shortest remaining path"));
+    app.finish_timeline_view(Ok((reply, rev)), Some((DurationOrder::Longest, None)));
+    assert!(!app.timeline.view_status.is_empty());
+    app.run_command("ui.timeline.chain_edges");
+    crate::tests::finish_panel_analysis(&mut app);
+    assert!(app.timeline.route_grid.unwrap().include_edges);
+    assert!(frame(&mut app, &ctx, vec![]).has("Missed 0.000 s"));
+    app.run_command("ui.timeline.chain_grid");
+    crate::tests::finish_panel_analysis(&mut app);
+    assert!(app.timeline.route_grid.is_none());
+    assert!(!frame(&mut app, &ctx, vec![]).has("Sampled path · 60 s"));
     app.timeline.view_name = "Rebuilt".into();
     app.run_command("ui.timeline.chain_save");
     let mut e = app.engine.lock().unwrap();

@@ -291,6 +291,10 @@ fn knowledge_formulas() -> Result<Vec<FormulaInfo>, EngineError> {
                             "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"remainingDurationOrderAndLongestCoverageBoundPerComponent",
                             "requires":["validWindows","furthestValidEnd","instantSwitch","commonEpoch"],
                             "remaining":["eventCompleteness","physicalAccuracy","rustCorrespondence"]},
+                        "samplingLemma":{"theorem":"Stkcraft.strand_sampling","proofSha256":stkcraft_mathlib::SAMPLING_PROOF_SHA256,
+                            "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"constantWindowMembershipWithinEdgeCompleteCell",
+                            "requires":["halfOpenCell","noInteriorWindowEdge","commonEpoch"],"timeScale":"TAI","unit":"ns",
+                            "returnPath":"chain.sampling","remaining":["gridConstruction","eventCompleteness","physicalAccuracy","rustCorrespondence"]},
                         "finiteSetLemma":{"theorem":"Stkcraft.timeline_group","proofSha256":stkcraft_mathlib::TRANSITION_PROOF_SHA256,
                             "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"oneGroupedUpdateAndDistinctVotes"}
                     });

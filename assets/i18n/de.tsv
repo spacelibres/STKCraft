@@ -10,6 +10,12 @@
 	Longest remaining path	Längste Restdauer
 	Shortest remaining path	Kürzeste Restdauer
 	Handovers	Wechsel
+	Sample path selection	Pfadauswahl abtasten
+	Include path boundaries	Pfadgrenzen einbeziehen
+	Path sample step	Abtastschritt für Pfade
+	Sampled path	Abgetasteter Pfad
+	Missed	Verpasst
+	Expired selection	Auswahl abgelaufen
 	Constellation	Konstellation
 	Constellations	Konstellationen
 	Members	Mitglieder

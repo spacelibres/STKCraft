@@ -17,7 +17,7 @@ pub(crate) enum StopReason {
 }
 
 pub(crate) enum AnalysisIntent {
-    Timeline { name: String, order: Option<stkcraft_engine::intervals::DurationOrder> },
+    Timeline { name: String, order: Option<crate::timeline::ChainRequest> },
     Access { from: String, to: String, constraints: Vec<serde_json::Value>, sampling: Option<AccessSettings> },
     Report { draft: ReportDraft, output: ReportOutput },
 }

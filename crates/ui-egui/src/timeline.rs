@@ -25,11 +25,13 @@ mod transport;
 mod views;
 
 const ROWS: usize = 6;
+pub(crate) type ChainRequest = (stkcraft_engine::intervals::DurationOrder, Option<stkcraft_engine::intervals::StrandGrid>);
 
 #[derive(Default)]
 pub(crate) struct TimelineState {
     pub view_name: String,
     pub views_open: bool,
+    pub route_grid: Option<stkcraft_engine::intervals::StrandGrid>,
     pub view_status: String,
     pub batch: Option<stations::Stations>,
     pub notice: Option<&'static str>,
@@ -813,7 +815,15 @@ impl StkApp {
             if tool(ui, Icon::Stations, &station_tip, idle, false).clicked() {
                 command = Some("ui.timeline.stations");
             }
-            if tool(ui, Icon::Stack, &format!("{} ({})", lang.t("Views"), scene.timeline_views().len()), true, state.views_open).clicked() {
+            if tool(
+                ui,
+                Icon::Stack,
+                &format!("{} ({})", lang.t("Views"), scene.timeline_views().len() + scene.chains().len()),
+                true,
+                state.views_open,
+            )
+            .clicked()
+            {
                 command = Some("ui.timeline.views");
             }
             if let Some(id) = state.layers.duration.button(ui, lang, !replaying) {

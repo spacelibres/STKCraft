@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-30 · P2et
+Updated 2026-12-30 · P2eu
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,14 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2eu · Sampled chain display
+
+The Rust report library adds `analyze_duration` with an optional `StrandGrid`. Its result retains the continuous service and adds an optional `sampling` field. Rust consumers constructing or destructuring `DurationRoute` must account for this new field. For local `chain.access`, try `{"name":"Relay","durationOrder":"shortest","sampleStepNs":"300000000000","includeStrandEdges":true}`. The positive step is a canonical decimal u64 in nanoseconds. With no step, the response remains unchanged. The desktop accepts whole seconds from 1 to 86400. Both cap the combined set at 20000 distinct instants.
+
+As in [STK Strand Analysis](https://help.agi.com/stk/Content/chains/chain_optimalpath.htm), hold the last sample for display. STKCraft uses the analysis start as the animation origin. The exclusive stop closes the last cell without a new decision. With edge inclusion, merge the regular grid and every complete path start and stop inside the range. Reevaluate on expiry of the chosen window, including reacquisition on the same path. In `chain.sampling.samples`, one-based `segmentNumber` selects a display segment or is null during a gap. An instantaneous ranking can differ from the held choice. The sampled digest binds the routing digest.
+
+`validNs` counts display within the selected window. `missedNs` counts service lacking a valid display. `expiredNs` counts display beyond the selected window. The last two may overlap. Keep `chain.complete` for physical availability under the supplied model. Lean checks that a half-open window has constant membership inside a cell with no interior edge. The proof assumes supplied endpoints. It does not certify event detection, grid construction or Rust correspondence.
 
 ### P2et · Selecting a route by remaining time
 

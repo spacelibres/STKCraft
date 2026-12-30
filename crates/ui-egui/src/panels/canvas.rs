@@ -363,15 +363,19 @@ impl StkApp {
             if let Some((first, rest)) = notes.split_first() {
                 egui::Area::new(egui::Id::unique("scene-model-notices")).fixed_pos(egui::pos2(rect.left() + 12., note_y)).show(ui.ctx(), |ui| {
                     ui.set_max_width((rect.width() - 24.).max(1.));
-                    ui.horizontal(|ui| {
-                        if !rest.is_empty() {
-                            let detail = rest.join("\n");
-                            let icon = icons::show(ui, Icon::Warning, 16., tokens.warn);
-                            icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &detail));
-                            icon.on_hover_text(&detail);
-                        }
-                        let line = egui::Label::new(egui::RichText::new(first).size(11.).color(tokens.text)).truncate();
-                        ui.add(line).on_hover_text(notes.join("\n"));
+                    // Model limits must remain legible on both the dark sky
+                    // and sunlit terrain, independently of the chrome theme.
+                    egui::Frame::new().fill(tokens.panel).inner_margin(4).corner_radius(4).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if !rest.is_empty() {
+                                let detail = rest.join("\n");
+                                let icon = icons::show(ui, Icon::Warning, 16., tokens.warn);
+                                icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &detail));
+                                icon.on_hover_text(&detail);
+                            }
+                            let line = egui::Label::new(egui::RichText::new(first).size(11.).color(tokens.text)).truncate();
+                            ui.add(line).on_hover_text(notes.join("\n"));
+                        });
                     });
                 });
             }
@@ -386,7 +390,7 @@ impl StkApp {
         stkcraft_trace::function_result("ui::draw_universe_canvas", || {
             json!({
                 "input":{"view":self.view.trace_name(),"width_pt":rect.width(),"height_pt":rect.height(),"epoch_tai":world.orientation.epoch_tai,"eop_source":eop_source},
-                "output":{"separate_notes":separate_notes,"lines":notes_count,"collapsed":separate_notes && notes_count>1}
+                "output":{"separate_notes":separate_notes,"lines":notes_count,"collapsed":separate_notes && notes_count>1,"notice_surface":separate_notes && notes_count>0}
             })
         });
         // Paint on the scene layer. Floating windows stay above these

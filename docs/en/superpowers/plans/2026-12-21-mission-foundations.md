@@ -2318,3 +2318,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reuse solved windows and the shared TAI sweep. Keep the original command response when no policy is supplied.
 2. Check stable ties, loss, gaps and instantaneous handovers against exhaustive small schedules and the integer Lean lemma.
 3. Compare the editor with local read-only MCP, validate candidate order and reject stale reports. Keep hosted access closed.
+
+### P2eu · F15 / H4 · Strand sampling
+
+1. Preserve the existing duration response. Build a bounded TAI grid with an optional union of solved strand edges.
+2. Test discrete choices and hold times across all three-path, four-tick masks. Check the Lean cell lemma and compare edge replay with the boundary schedule.
+3. Display sampled and exact lanes together. Check light and dark contrast, read-only MCP, localized captures and rejection by hosted project sessions.

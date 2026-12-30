@@ -162,7 +162,8 @@ impl StkApp {
             ) {
                 return trace(if self.interval_command(action) { "dispatched" } else { "unavailable" });
             }
-            if matches!(action, "views" | "save" | "delete" | "replay" | "chain_save" | "chain_run" | "chain_shortest") {
+            if matches!(action, "views" | "save" | "delete" | "replay" | "chain_save" | "chain_run" | "chain_shortest" | "chain_grid" | "chain_edges")
+            {
                 return trace(if self.view_command(action) { "dispatched" } else { "unavailable" });
             }
             return trace(if self.timeline_command(action) { "dispatched" } else { "unavailable" });

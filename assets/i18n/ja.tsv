@@ -10,6 +10,12 @@
 	Longest remaining path	残り時間が最長の経路
 	Shortest remaining path	残り時間が最短の経路
 	Handovers	切替回数
+	Sample path selection	経路選択をサンプリング
+	Include path boundaries	経路の開始・終了時刻を含める
+	Path sample step	経路のサンプリング間隔
+	Sampled path	サンプル経路
+	Missed	表示漏れ
+	Expired selection	期限切れ表示
 	Constellation	コンステレーション
 	Constellations	コンステレーション一覧
 	Members	メンバー

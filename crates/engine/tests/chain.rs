@@ -19,6 +19,59 @@ fn network() -> (Engine, Value) {
 }
 
 #[test]
+fn sampling_supplements_the_boundary_report_and_rejects_ambiguous_grids() {
+    let (mut engine, args) = network();
+    engine.execute("object.create.chain", &args).unwrap();
+    engine.execute("scenario.set", &json!({"startMinutes":96,"stopMinutes":210})).unwrap();
+    let original = json!({"name":"Relay","durationOrder":"shortest"});
+    let baseline = engine.execute("chain.access", &original).unwrap();
+    let mut digests = Vec::new();
+    for edges in [false, true] {
+        let mut p = original.clone();
+        p["sampleStepNs"] = json!("60000000000");
+        p["includeStrandEdges"] = json!(edges);
+        let mut v = engine.prepare_analysis("chain.access", p).unwrap().run().publish(&engine).unwrap();
+        let view = v["chain"].as_object_mut().unwrap().remove("sampling").unwrap();
+        assert_eq!(v, baseline);
+        assert_eq!(view["routingSha256"], baseline["chain"]["routing"]["routingSha256"]);
+        assert_eq!(view["originOffsetNs"], "5760000000000");
+        assert_eq!(view["regularCount"], 114);
+        assert_eq!(view["samples"][0]["offsetNs"], view["originOffsetNs"]);
+        if edges {
+            assert_eq!(view["missedNs"], "0");
+            assert_eq!(view["expiredNs"], "0");
+            assert_eq!(view["validNs"], baseline["chain"]["complete"]["totalNs"]);
+            assert!(view["samples"].as_array().unwrap().len() > 114);
+        } else {
+            assert_eq!(view["samples"].as_array().unwrap().len(), 114);
+            assert_ne!(view["expiredNs"], "0");
+        }
+        digests.push(view["samplingSha256"].as_str().unwrap().to_owned());
+    }
+    assert_ne!(digests[0], digests[1]);
+    for (key, bad) in [
+        ("sampleStepNs", json!(0)),
+        ("sampleStepNs", json!("0")),
+        ("sampleStepNs", json!("01")),
+        ("sampleStepNs", json!("1")),
+        ("sampleStepNs", json!("+1")),
+        ("sampleStepNs", json!(null)),
+        ("sampleStepNs", json!("18446744073709551616")),
+        ("includeStrandEdges", json!(false)),
+    ] {
+        let mut p = original.clone();
+        p[key] = bad;
+        assert!(engine.execute("chain.access", &p).is_err());
+    }
+    assert!(engine.execute("chain.access", &json!({"name":"Relay","sampleStepNs":"60000000000"})).is_err());
+    assert!(
+        engine
+            .execute("chain.access", &json!({"name":"Relay","durationOrder":"shortest","sampleStepNs":"60000000000","includeStrandEdges":null}))
+            .is_err()
+    );
+}
+
+#[test]
 fn duration_route_is_opt_in_and_uses_the_same_chain_snapshot() {
     let (mut e, create) = network();
     e.execute("object.create.chain", &create).unwrap();

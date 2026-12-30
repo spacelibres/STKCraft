@@ -10,6 +10,12 @@
 	Longest remaining path	Макс. остаток времени
 	Shortest remaining path	Мин. остаток времени
 	Handovers	Переключения
+	Sample path selection	Выбор пути по отсчётам
+	Include path boundaries	Добавить границы путей
+	Path sample step	Шаг выборки пути
+	Sampled path	Путь по отсчётам
+	Missed	Пропуск
+	Expired selection	Путь устарел
 	Constellation	Группировка
 	Constellations	Группировки
 	Members	Участники

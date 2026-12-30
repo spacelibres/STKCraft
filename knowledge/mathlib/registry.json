@@ -718,6 +718,27 @@
           "theorem": "Stkcraft.duration_routing"
         },
         "rust": "stkcraft_compute_api::timeline::durations::checked_durations",
+        "samplingLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "7b0b353977ac712cce6058a5dc1522175bd91bd3039dec3b0b72bf10cc9dd26b",
+          "remaining": [
+            "gridConstruction",
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "requires": [
+            "halfOpenCell",
+            "noInteriorWindowEdge",
+            "commonEpoch"
+          ],
+          "returnPath": "chain.sampling",
+          "scope": "constantWindowMembershipWithinEdgeCompleteCell",
+          "theorem": "Stkcraft.strand_sampling",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
         "scope": "reportedIntegerDurationsOnly",
         "timeScale": "TAI",
         "unit": "ns"

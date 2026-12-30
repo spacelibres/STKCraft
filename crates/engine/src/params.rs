@@ -154,6 +154,14 @@ pub struct ChainAccess {
     #[serde(default)]
     #[schemars(with = "StrandOrder")]
     duration_order: Option<IgnoredAny>,
+    /// With durationOrder, sample from the analysis start. Positive canonical decimal u64 nanoseconds. Up to 20000 unique instants including edges.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    sample_step_ns: Option<IgnoredAny>,
+    /// Add all complete strand window endpoints inside the half-open range. Requires sampleStepNs. Defaults to false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_strand_edges: Option<IgnoredAny>,
 }
 
 /// Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.
