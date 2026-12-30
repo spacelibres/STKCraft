@@ -5,7 +5,11 @@ use crate::*;
 pub(crate) fn cmd_object_visible(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let result: Result<Value, EngineError> = (|| {
         let name = string_param(params, "name")?;
-        let id = engine.require_scenario()?.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_owned())))?.id();
+        let object = engine.require_scenario()?.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_owned())))?;
+        if matches!(object, ObjectRef::Constellation(_)) {
+            return Err(invalid_params("a constellation has no independent graphics"));
+        }
+        let id = object.id();
         if let Some(value) = params.get("visible") {
             let visible = value.as_bool().ok_or_else(|| invalid_params("visible: expected a boolean"))?;
             if visible {
@@ -35,7 +39,9 @@ pub(crate) fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Va
             .into_iter()
             .map(|object| {
                 let mut value = object_json(object, unit);
-                value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+                if !matches!(object, ObjectRef::Constellation(_)) {
+                    value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+                }
                 value
             })
             .collect::<Vec<_>>();
@@ -600,6 +606,7 @@ pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result
                     ObjectRef::Facility(_) => "facility",
                     ObjectRef::Target(_) => "target",
                     ObjectRef::Sensor(_) => "sensor",
+                    ObjectRef::Constellation(_) => "constellation",
                 },
             );
         let input = json!({"object_kind": kind, "kinematics":params.get("kinematics").and_then(Value::as_bool),"minutes": params.get("minutes").and_then(Value::as_f64), "time_scale": "TAI"});
@@ -647,7 +654,9 @@ pub(crate) fn cmd_object_info(engine: &mut Engine, params: &Value) -> Result<Val
         let scenario = engine.require_scenario()?;
         let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
         let mut value = object_json(object, scenario.display.length_unit);
-        value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+        if !matches!(object, ObjectRef::Constellation(_)) {
+            value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+        }
         Ok(value)
     })();
     stkcraft_trace::function_result("engine::cmd_object_info", || {

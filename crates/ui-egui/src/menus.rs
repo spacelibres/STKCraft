@@ -168,11 +168,12 @@ pub fn focus_path(id: &str, scenario: Option<&stkcraft_scenario::Scenario>) -> V
             current = node.parent.map(str::to_string);
         } else {
             use stkcraft_scenario::ObjectRef;
-            current = scenario.and_then(|s| s.object(&id)).map(|object| match object {
-                ObjectRef::Satellite(s) => stkcraft_scenario::body_slug(s.body).to_string(),
-                ObjectRef::Facility(s) => stkcraft_scenario::body_slug(s.body).to_string(),
-                ObjectRef::Target(s) => stkcraft_scenario::body_slug(s.body).to_string(),
-                ObjectRef::Sensor(s) => s.parent.clone(),
+            current = scenario.and_then(|s| s.object(&id)).and_then(|object| match object {
+                ObjectRef::Satellite(s) => Some(stkcraft_scenario::body_slug(s.body).to_string()),
+                ObjectRef::Facility(s) => Some(stkcraft_scenario::body_slug(s.body).to_string()),
+                ObjectRef::Target(s) => Some(stkcraft_scenario::body_slug(s.body).to_string()),
+                ObjectRef::Sensor(s) => Some(s.parent.clone()),
+                ObjectRef::Constellation(_) => None,
             });
             path.push((id.clone(), id));
         }

@@ -17,8 +17,8 @@ const SEARCH_LIMIT_MAX: usize = 50;
 const DOC_LIMIT: usize = 2_000;
 const DOC_DEPTH: usize = 5;
 const GENERATED_AT_FALLBACK: &str = "2026-11-08T00:00:00Z";
-// Only these scenario instances have stable object IDs and can be edited by name.
-const EDITABLE_OBJECTS: [&str; 4] = ["Satellite", "Facility", "Target", "Sensor"];
+// Group identity supports editing without an implicit position or propagation model.
+const EDITABLE_OBJECTS: [&str; 5] = ["Satellite", "Facility", "Target", "Sensor", "Constellation"];
 
 fn repo_root() -> Option<PathBuf> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -69,9 +69,9 @@ fn command_applies_to(id: &str) -> Vec<String> {
         "object.create.facility" | "facility.set" => vec!["Facility"],
         "object.create.target" | "target.set" => vec!["Target"],
         "object.create.sensor" | "sensor.set" | "sensor.pointing" => vec!["Sensor"],
-        "object.info" | "object.visible" | "object.state" | "propagate.track" | "object.rename" | "object.remove" | "object.delete" => {
-            EDITABLE_OBJECTS.to_vec()
-        }
+        "object.create.constellation" | "constellation.set" | "constellation.access" => vec!["Constellation"],
+        "object.visible" | "object.state" | "propagate.track" => stkcraft_knowledge::objects::RELATIVE_ENDPOINTS.to_vec(),
+        "object.info" | "object.rename" | "object.remove" | "object.delete" => EDITABLE_OBJECTS.to_vec(),
         // Sensors inherit their parent state but do not implement a subpoint query.
         "object.subpoint" => vec!["Satellite", "Facility", "Target", "Sensor"],
         "satellite.state" | "satellite.set" | "propagator.set" | "object.import.oem" | "oem.reverify" => vec!["Satellite"],

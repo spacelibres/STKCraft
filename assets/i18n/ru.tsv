@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Russian translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Воспроизвести
+	Constellation	Группировка
+	Constellations	Группировки
+	Members	Участники
+	New constellation	Новая группировка
+	Choose members in Properties	Выберите участников в свойствах
 	Pause	Пауза
 	Reset time	Сбросить время
 	3D Globe	3D-глобус

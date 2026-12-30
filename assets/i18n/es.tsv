@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Spanish translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Reproducir
+	Constellation	Constelación
+	Constellations	Constelaciones
+	Members	Miembros
+	New constellation	Nueva constelación
+	Choose members in Properties	Elija los miembros en Propiedades
 	Pause	Pausa
 	Reset time	Restablecer tiempo
 	3D Globe	Globo 3D

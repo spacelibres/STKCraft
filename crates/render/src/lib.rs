@@ -786,7 +786,7 @@ fn ground_objects_2d(
             ObjectRef::Facility(_) => 4.0,
             ObjectRef::Target(_) => 3.5,
             ObjectRef::Sensor(_) => 2.5,
-            ObjectRef::Satellite(_) => continue,
+            ObjectRef::Satellite(_) | ObjectRef::Constellation(_) => continue,
         };
         match map_object_position(scenario, name, minutes, width, height, resolver) {
             Ok((x, y)) => {

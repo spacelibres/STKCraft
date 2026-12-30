@@ -50,6 +50,9 @@ impl StkApp {
                     ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY));
                 });
                 match dialog.kind {
+                    CreateKind::Constellation => {
+                        ui.label(self.language.t("Choose members in Properties"));
+                    }
                     CreateKind::Satellite => {
                         ui.horizontal(|ui| {
                             ui.label(self.language.t("Body"));

@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Japanese translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	再生
+	Constellation	コンステレーション
+	Constellations	コンステレーション一覧
+	Members	メンバー
+	New constellation	コンステレーションを作成
+	Choose members in Properties	プロパティでメンバーを選択
 	Pause	一時停止
 	Reset time	時刻をリセット
 	3D Globe	3D 地球儀

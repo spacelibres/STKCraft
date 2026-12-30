@@ -168,13 +168,17 @@ pub fn default_objects() -> Vec<ObjectDefinition> {
                 FormulaRef::new("access.aer.localRates", "access"),
             ])
             .with_docs([docs("架构", "docs/architecture.md"), docs("公式库", "docs/mathlib.md")]),
-        ObjectDefinition::new("Constellation", "Constellation", ObjectStatus::Planned)
+        ObjectDefinition::new("Constellation", "Constellation", ObjectStatus::Available)
             .with_parents(["Scenario"])
             .with_properties([
-                Property::new("members", "array", "Satellite member paths").required(),
-                Property::new("includeInCoverage", "bool", "Include the constellation in coverage"),
+                Property::new("name", "string", "Unique constellation name").required(),
+                Property::new("memberIds", "array", "Ordered distinct project object IDs. Include child sensors explicitly.").required(),
             ])
-            .with_docs([docs("路线图", "docs/roadmap.md")]),
+            .with_formulas([
+                FormulaRef::new("access.event.bracket", "detected member crossings"),
+                FormulaRef::new("access.interval.accumulate", "simultaneous distinct members"),
+            ])
+            .with_docs([docs("架构", "docs/architecture.md"), docs("公式库", "docs/mathlib.md")]),
         ObjectDefinition::new("Chain", "Chain", ObjectStatus::Planned)
             .with_parents(["Scenario"])
             .with_properties([Property::new("nodes", "array", "Ordered chain nodes").required(), Property::new("chainType", "enum", "Chain type")])

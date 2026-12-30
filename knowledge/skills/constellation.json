@@ -3,32 +3,115 @@
   "id": "skill.constellation",
   "objectType": "Constellation",
   "displayName": "Constellation",
-  "status": "planned",
+  "status": "available",
   "parentTypes": [
     "Scenario"
   ],
   "properties": [
     {
-      "key": "members",
-      "valueType": "array",
+      "key": "name",
+      "valueType": "string",
       "required": true,
-      "description": "Satellite member paths"
+      "description": "Unique constellation name"
     },
     {
-      "key": "includeInCoverage",
-      "valueType": "bool",
-      "required": false,
-      "description": "Include the constellation in coverage"
+      "key": "memberIds",
+      "valueType": "array",
+      "required": true,
+      "description": "Ordered distinct project object IDs. Include child sensors explicitly."
     }
   ],
-  "commands": [],
+  "commands": [
+    {
+      "id": "object.create.constellation",
+      "label": "Create Constellation",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "memberIds"
+      ]
+    },
+    {
+      "id": "constellation.set",
+      "label": "Set Constellation Members",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "memberIds"
+      ]
+    },
+    {
+      "id": "constellation.access",
+      "label": "Compute Constellation Access",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name",
+        "anchorId",
+        "role",
+        "restriction"
+      ]
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "effect": "destructive",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "effect": "destructive",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    }
+  ],
   "constraints": [],
-  "formulas": [],
+  "formulas": [
+    {
+      "id": "access.event.bracket",
+      "role": "detected member crossings"
+    },
+    {
+      "id": "access.interval.accumulate",
+      "role": "simultaneous distinct members"
+    }
+  ],
   "docs": [
     {
-      "title": "路线图",
-      "path": "docs/roadmap.md"
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "公式库",
+      "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "3a99dd0bb4ab"
+  "contentHash": "d4a4fd9c7a30"
 }

@@ -4,6 +4,42 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.142] - 2026-12-30
+
+### Changes
+
+- Trace object names by byte length, kinds, parent presence and length, RGB, counts and lookups at their own DEBUG boundaries. Clarify the origin of an explicit elevation filter in directed group access.
+
+### Migration
+
+- Retain the 0.1.141 project extension and P2er interfaces. No numerical model changes.
+
+### Validation
+
+- Reproduced missing records, then checked each accessor for all five types, unsuccessful lookup, name privacy and per-function bounds.
+
+### Limitations
+
+- Extra checks on 0.1.140 and 0.1.141 both found 21 failing web archive tests and 8 failing proof replay tests. Both produced the same seven result digests for the latter. Original archives and acceptance criteria remain intact. STK oracle accuracy remains unmeasured.
+
+## [0.1.141] - 2026-12-30
+
+### Changes
+
+- P2er · 2026-12-30 · F4 / F5 / H4 · Constellations retain ordered member IDs and reuse the timeline solver for directed access to any, all or at least N members at once.
+
+### Migration
+
+- P2er · Optional constellations in schema 14. Projects without groups keep their structure. Older builds reject projects with this extension. Rust callers must handle the new ObjectRef and ObjectKind variants. `TreeRow.body` now returns `Option<BodyId>` and is absent for a constellation.
+
+### Validation
+
+- P2er · Reproduced the missing create command on 0.1.140. Verified project round trips, deletion and undo, invalid memberships, both directions, equality to explicit timeline results, desktop selection, web filtering, MCP and generated Skills.
+
+### Limitations
+
+- P2er · Each query accepts 1 to 8 explicit members. Nested constellations, multi-hop chains and an STK oracle comparison remain open.
+
 ## [0.1.140] - 2026-12-30
 
 ### Changes

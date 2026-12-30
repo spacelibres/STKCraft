@@ -20,7 +20,76 @@ pub(crate) struct CanvasDrag {
 }
 
 #[derive(Default)]
+pub(crate) struct Catalog {
+    names: BTreeMap<u64, String>,
+    groups: BTreeMap<u64, (String, Vec<u64>)>,
+    satellites: BTreeSet<u64>,
+    hidden: BTreeSet<u64>,
+}
+
+impl Catalog {
+    /// Group IDs must never enter the point query queue. Resolve the full list before
+    /// checking edges, since a physical object may come after its group.
+    pub fn read(value: &Value) -> Option<Self> {
+        let rows = value.get("objects").and_then(Value::as_array);
+        let result = (|| {
+            let mut out = Self::default();
+            let id = |v: &Value| v.as_u64().filter(|x| *x != 0 && u32::try_from(*x).is_ok());
+            for row in rows.filter(|v| v.len() <= 4096)? {
+                let key = id(&row["objectId"])?;
+                let name = row["name"].as_str().filter(|s| !s.is_empty() && s.len() <= 1024)?;
+                if out.names.contains_key(&key) || out.groups.contains_key(&key) {
+                    return None;
+                }
+                match row["kind"].as_str()? {
+                    "constellation" => {
+                        if out.groups.len() >= stkcraft_scenario::constellation::MAX_GROUPS {
+                            return None;
+                        }
+                        let items = row["memberIds"].as_array().filter(|v| v.len() <= stkcraft_scenario::constellation::MAX_MEMBERS)?;
+                        let mut seen = BTreeSet::new();
+                        let ids = items.iter().map(|v| id(v).filter(|i| seen.insert(*i))).collect::<Option<Vec<_>>>()?;
+                        out.groups.insert(key, (name.into(), ids));
+                        continue;
+                    }
+                    "satellite" => {
+                        out.satellites.insert(key);
+                    }
+                    "sensor" | "facility" | "target" => {}
+                    _ => return None,
+                }
+                if row["visible"] == false {
+                    out.hidden.insert(key);
+                }
+                out.names.insert(key, name.into());
+            }
+            out.groups.values().all(|(_, members)| members.iter().all(|m| out.names.contains_key(m))).then_some(out)
+        })();
+        function_result(
+            "web::Catalog::read",
+            || json!({"input":{"rows":rows.map(Vec::len),"source":"object.list"},"output":{"groups":result.as_ref().map(|r|r.groups.len())},"error":result.is_none()}),
+        );
+        result
+    }
+    pub fn install(self, v: &mut View) {
+        v.space.aim = self.satellites.iter().chain(self.names.keys()).find(|id| !self.hidden.contains(id)).copied();
+        v.space.selected = v.space.aim;
+        v.space.satellites = self.satellites;
+        v.space.hidden = self.hidden;
+        v.names = self.names;
+        v.space.groups = self.groups;
+        v.space.group = None;
+        function_result(
+            "web::Catalog::install",
+            || json!({"input":{"groups":v.space.groups.len(),"points":v.names.len()},"output":{"selected":v.space.selected}}),
+        );
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Workspace {
+    pub groups: BTreeMap<u64, (String, Vec<u64>)>,
+    pub group: Option<u64>,
     pub camera: Camera3d,
     pub frame: Option<Frame>,
     pub selected: Option<u64>,
@@ -178,6 +247,10 @@ impl View {
 
     pub fn choose_object(&mut self, id: u64) -> bool {
         let ok = (|| {
+            if self.space.groups.contains_key(&id) {
+                self.space.group = (self.space.group != Some(id)).then_some(id);
+                return Some(());
+            }
             self.names.get(&id)?;
             if let Some(m) = self.model.as_mut() {
                 let rows = self.views.get(self.pick)?.get("tracks")?.as_array()?;
@@ -226,7 +299,19 @@ impl View {
         let expanded = if self.space.windows.expanded { "tall" } else { "" };
         let mut objects = String::new();
         let linked = self.endpoints();
-        for (&id, name) in self.names.iter().take(4096) {
+        for (&id, (name, members)) in &self.space.groups {
+            let active = self.space.group == Some(id);
+            let title = escape(name);
+            let icon = glyph!("ui-stack");
+            let count = members.len();
+            objects.push_str(&format!(r#"<button data-cmd="object" data-object="{id}" aria-pressed="{active}" title="{title} · 筛选星座成员，再次选择显示全部">{icon}<span>{title}</span><small>{count}</small></button>"#));
+        }
+        let group = self.space.group.and_then(|id| self.space.groups.get(&id));
+        let list = match group {
+            Some((_, members)) => members.iter().filter_map(|id| self.names.get_key_value(id)).collect::<Vec<_>>(),
+            None => self.names.iter().take(4096).collect::<Vec<_>>(),
+        };
+        for (&id, name) in list {
             let mark = if self.space.satellites.contains(&id) { glyph!("satellite") } else { glyph!("ui-pin") };
             let active = self.space.selected == Some(id);
             let tied = linked.is_some_and(|pair| pair.contains(&id));
@@ -276,12 +361,14 @@ impl View {
                 r#"<div class="titlebar"><div class="grip" tabindex="0" role="group" aria-label="移动{name}" title="拖动或按方向键移动，Home 复位">{name}</div>{extra}<button data-cmd="{cmd}" title="关闭{name}" aria-label="关闭{name}">{close}</button></div>"#
             )
         };
-        let tree_title = grip("工程对象", "tree", &format!("<small>{}</small>", self.names.len()));
+        let tree_title = grip("工程对象", "tree", &format!("<small>{}</small>", self.names.len() + self.space.groups.len()));
         let inspector_title = grip("窗口与计算依据", "inspector", "");
         let timeline_title = grip("时间轴", "timeline", &resize);
         let count = self.names.len();
         let mut status = "";
-        if count == 0 {
+        if group.is_some_and(|(_, ids)| ids.is_empty()) {
+            status = "星座暂无成员";
+        } else if count == 0 && self.space.groups.is_empty() {
             status = if self.scene["objectCount"].as_u64().is_some_and(|n| n > 4096) { "工程超过对象浏览上限" } else { "暂无对象" };
         }
         let html = format!(

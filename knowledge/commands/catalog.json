@@ -794,6 +794,218 @@
     }
   },
   {
+    "id": "object.create.constellation",
+    "label": "Create Constellation",
+    "namespace": "object",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Constellation"
+    ],
+    "requiredParams": [
+      "name",
+      "memberIds"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.",
+      "properties": {
+        "memberIds": {
+          "description": "Unique, positive physical object IDs in this project. Nested groups are unsupported.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        },
+        "name": {
+          "description": "Exact constellation name. Creation requires a new name and editing requires an existing group.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "memberIds"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "constellation.set",
+    "label": "Set Constellation Members",
+    "namespace": "constellation",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Constellation"
+    ],
+    "requiredParams": [
+      "name",
+      "memberIds"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.",
+      "properties": {
+        "memberIds": {
+          "description": "Unique, positive physical object IDs in this project. Nested groups are unsupported.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        },
+        "name": {
+          "description": "Exact constellation name. Creation requires a new name and editing requires an existing group.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "memberIds"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "constellation.access",
+    "label": "Compute Constellation Access",
+    "namespace": "constellation",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Constellation"
+    ],
+    "requiredParams": [
+      "name",
+      "anchorId",
+      "role",
+      "restriction"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Compare member access on a single timeline, with a shared external anchor.",
+      "properties": {
+        "anchorId": {
+          "description": "Physical object outside the constellation.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "filters": {
+          "additionalProperties": false,
+          "description": "One set of ordinary directed access filters shared by all member tracks.",
+          "properties": {
+            "coneHalfAngleDeg": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "los": {
+              "type": "boolean"
+            },
+            "maxRangeRateKmS": {
+              "description": "Inclusive signed upper bound in km/s. Negative is approaching.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minElevationDeg": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minRangeRateKmS": {
+              "description": "Inclusive signed lower bound in km/s. Positive is receding.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "rangeKm": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "rectHalfAnglesDeg": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "tracking": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "includeTransitions": {
+          "description": "Include the shared timeline transition evidence in the result.",
+          "type": "boolean"
+        },
+        "minimumObjects": {
+          "description": "Required only for atLeast. Count distinct members active simultaneously.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Exact name of a stored group containing one to eight explicit members.",
+          "type": "string"
+        },
+        "restriction": {
+          "description": "Simultaneous member rule. Use minimumObjects only with atLeast.",
+          "enum": [
+            "any",
+            "all",
+            "atLeast"
+          ],
+          "type": "string"
+        },
+        "role": {
+          "description": "Direction of the constellation in each pair.",
+          "enum": [
+            "from",
+            "to"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "anchorId",
+        "role",
+        "restriction"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "object.rename",
     "label": "Rename Object",
     "namespace": "object",
@@ -803,7 +1015,8 @@
       "Satellite",
       "Facility",
       "Target",
-      "Sensor"
+      "Sensor",
+      "Constellation"
     ],
     "requiredParams": [
       "name",
@@ -839,7 +1052,8 @@
       "Satellite",
       "Facility",
       "Target",
-      "Sensor"
+      "Sensor",
+      "Constellation"
     ],
     "requiredParams": [
       "name"
@@ -869,7 +1083,8 @@
       "Satellite",
       "Facility",
       "Target",
-      "Sensor"
+      "Sensor",
+      "Constellation"
     ],
     "requiredParams": [
       "name"
@@ -1322,7 +1537,8 @@
       "Satellite",
       "Facility",
       "Target",
-      "Sensor"
+      "Sensor",
+      "Constellation"
     ],
     "requiredParams": [
       "name"

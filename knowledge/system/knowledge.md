@@ -1,10 +1,10 @@
 # STKCraft system knowledge
 
 - schemaVersion: 1
-- knowledgeVersion: 142
+- knowledgeVersion: 144
 - generatedAt: 2026-11-08T00:00:00Z
 - objects: 12 (skills: 12)
-- commands: 71 | formulas: 50 | docs: 148
+- commands: 74 | formulas: 50 | docs: 148
 
 ## Read-only rules
 
@@ -23,7 +23,7 @@ Look up the exact formula ID with knowledge.search or mathlib/registry.json. Cit
 - Target (Target, available) - skill.Target
 - Area Target (AreaTarget, planned) - skill.AreaTarget
 - Sensor (Sensor, available) - skill.Sensor
-- Constellation (Constellation, planned) - skill.Constellation
+- Constellation (Constellation, available) - skill.Constellation
 - Chain (Chain, planned) - skill.Chain
 - Access (Access, available) - skill.Access
 - Coverage (Coverage, placeholder) - skill.Coverage

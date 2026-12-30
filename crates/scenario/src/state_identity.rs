@@ -86,6 +86,7 @@ impl Scenario {
                 ObjectRef::Facility(f) => StateInputs::Surface { lat_deg: f.lat_deg, lon_deg: f.lon_deg, height_km: f.height_km },
                 ObjectRef::Target(t) => StateInputs::Surface { lat_deg: t.lat_deg, lon_deg: t.lon_deg, height_km: t.height_km },
                 ObjectRef::Sensor(_) => return Err(ScenarioError::InvalidParent(name.into())),
+                ObjectRef::Constellation(_) => return Err(ScenarioError::NoState(name.into())),
                 ObjectRef::Satellite(sat) => match &sat.orbit_source {
                     OrbitSource::Tle { tle, propagator, .. } => {
                         if tle.line1.len() > MAX_TLE_LINE_BYTES || tle.line2.len() > MAX_TLE_LINE_BYTES {

@@ -3,6 +3,11 @@
 # Columns: context<TAB>English source<TAB>English (identity). Context is empty for ordinary labels.
 # Keep command IDs, keywords, product names and user data untranslated.
 	Play	Play
+	Constellation	Constellation
+	Constellations	Constellations
+	Members	Members
+	New constellation	New constellation
+	Choose members in Properties	Choose members in Properties
 	Pause	Pause
 	Reset time	Reset time
 	3D Globe	3D Globe

@@ -1147,6 +1147,30 @@ impl Engine {
                     params: Some(params::spec::<params::SensorCreate>()),
                 },
                 CommandSpec {
+                    id: "object.create.constellation",
+                    label: "Create Constellation",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_create_constellation,
+                    params: Some(params::spec::<params::ConstellationEdit>()),
+                },
+                CommandSpec {
+                    id: "constellation.set",
+                    label: "Set Constellation Members",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_set_constellation,
+                    params: Some(params::spec::<params::ConstellationEdit>()),
+                },
+                CommandSpec {
+                    id: "constellation.access",
+                    label: "Compute Constellation Access",
+                    menu: "Access",
+                    effect: Effect::ReadOnly,
+                    run: cmd_constellation_access,
+                    params: Some(params::spec::<params::ConstellationAccess>()),
+                },
+                CommandSpec {
                     id: "object.rename",
                     label: "Rename Object",
                     menu: "Object",
@@ -1993,6 +2017,8 @@ fn is_history_mutation(id: &str) -> bool {
             | "object.create.facility"
             | "object.create.target"
             | "object.create.sensor"
+            | "object.create.constellation"
+            | "constellation.set"
             | "object.rename"
             | "object.remove"
             | "object.delete"
@@ -2455,6 +2481,9 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["height"] = json!(unit.from_km(target.height_km));
             value["elevationMaskDeg"] = json!(target.elevation_mask_deg);
             value["unit"] = json!(unit.symbol());
+        }
+        ObjectRef::Constellation(group) => {
+            value["memberIds"] = json!(group.member_ids);
         }
         ObjectRef::Sensor(sensor) => {
             value["parentId"] = json!(sensor.parent_id());
@@ -3036,6 +3065,7 @@ impl Engine {
                 ObjectRef::Facility(_) => "facility",
                 ObjectRef::Target(_) => "target",
                 ObjectRef::Sensor(_) => "sensor",
+                ObjectRef::Constellation(_) => "constellation",
             });
             let input = json!({"object_kind": kind, "minutes": minutes, "time_scale": "TAI"});
             match &result {

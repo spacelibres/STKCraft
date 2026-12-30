@@ -1051,6 +1051,8 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         call(16, "access.settings", json!({"stepSeconds":1.0})),
         call(17, "timeline.set", json!({"view":view})),
         call(18, "scenario.set", json!({"startMinutes":1.,"stopMinutes":2.})),
+        call(19, "object.create.constellation", json!({"name":"Pair","memberIds":[]})),
+        call(20, "constellation.set", json!({"name":"Pair","memberIds":[]})),
     ];
     let input = requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let out = cli_mcp_args(&["--project", path.to_str().unwrap(), "--read-only"], &input);
@@ -1059,7 +1061,9 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
     assert_eq!(r.len(), requests.len());
     assert_eq!(r[1]["result"]["protocolVersion"], "2025-06-18");
     let tools = r[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 22);
+    assert_eq!(tools.len(), 23);
+    assert!(tools.iter().any(|t| t["name"] == "constellation.access"));
+    assert!(!tools.iter().any(|t| matches!(t["name"].as_str(), Some("object.create.constellation" | "constellation.set"))));
     let relative = tools.iter().find(|t| t["name"] == "object.relative").unwrap();
     assert_eq!(relative["inputSchema"]["properties"]["timesMinutes"]["maxItems"], 64);
     let elements = tools.iter().find(|t| t["name"] == "object.elements").unwrap();
@@ -1076,7 +1080,7 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
     }
-    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] {
+    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
         assert_eq!(r[i]["error"]["code"], -32602, "{}", r[i]);
         assert!(r[i].get("result").is_none());
     }
@@ -2764,9 +2768,12 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let responses = mcp_responses(&output);
     assert_eq!(responses.len(), 3, "{responses:?}");
     let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
-    assert_eq!(tools.len(), 33);
+    assert_eq!(tools.len(), 36);
     let engine = stkcraft_engine::Engine::new();
     for (name, read) in [
+        ("constellation.access", true),
+        ("object.create.constellation", false),
+        ("constellation.set", false),
         ("object.relative", true),
         ("object.elements", true),
         ("kernel.constants", true),

@@ -49,7 +49,7 @@
   {
     "objectType": "Constellation",
     "displayName": "Constellation",
-    "status": "planned",
+    "status": "available",
     "parentTypes": [
       "Scenario"
     ]

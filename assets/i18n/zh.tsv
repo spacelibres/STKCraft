@@ -2,6 +2,11 @@
 # 第一列为上下文（普通标签为空），第二列是英文原文（查找键），第三列是译文。
 # 不翻译命令 ID、关键字、产品名与用户数据；缺失键在显示时回退英文。
 	Play	播放
+	Constellation	星座
+	Constellations	星座组
+	Members	成员
+	New constellation	新建星座
+	Choose members in Properties	在属性面板中选择成员
 	Pause	暂停
 	Reset time	重置时间
 	3D Globe	3D 地球
