@@ -34,6 +34,11 @@ fn edge(b: &BoundaryEvidence, start: bool, epoch: Epoch, filters: &[Value]) -> O
                     "minElevation" => "最低仰角",
                     "range" => "距离",
                     "rangeRate" => "距离变化率",
+                    "azimuth" | "sunGroundElevation" => {
+                        let angle = stkcraft_scenario::timeline::AngleFilter::parse(spec)?;
+                        reasons.push(format!("{} #{i}", angle.caption(["起点", "终点", "方位角", "地面太阳高度角"])));
+                        continue;
+                    }
                     "lighting" => {
                         let end = match spec.get("endpoint")?.as_str()? {
                             "from" => "起点",

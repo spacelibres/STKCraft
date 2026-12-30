@@ -1,5 +1,6 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 18] = [
+pub(super) const AUDITS: [(&str, &str); 19] = [
+    (stkcraft_modules::access::ANGLE_ACCESS_LEMMA, ANGLE_ACCESS),
     (stkcraft_modules::propagation::lunisolar::LIGHTING_LEMMA, EARTH_LIGHTING),
     (stkcraft_modules::access::LIGHTING_ACCESS_LEMMA, LIGHTING_ACCESS),
     ("Stkcraft.module_orbit_residual", ORBIT_RESIDUAL),
@@ -19,6 +20,27 @@ pub(super) const AUDITS: [(&str, &str); 18] = [
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
     (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+// Degrees over the reals. This covers lifting a north-crossing sector
+// and splitting a linear interval, not the numerical state or search.
+const ANGLE_ACCESS: &str = r"
+namespace Stkcraft
+theorem angle_access (lo hi x a b : ℝ) (hlo : 0 ≤ hi) (hhi : lo ≤ 360)
+    (_wrap : hi < lo) (hx : 0 ≤ x) (hx' : x < 360) :
+    ((lo ≤ x ∨ x ≤ hi) ↔
+      (lo ≤ x ∧ x ≤ hi + 360) ∨ (lo ≤ x + 360 ∧ x + 360 ≤ hi + 360)) ∧
+    ((a ≤ x ∧ x ≤ b) ↔ ¬(x < a ∨ b < x)) := by
+  constructor
+  · constructor
+    · rintro (h | h)
+      · exact Or.inl ⟨h, by linarith⟩
+      · exact Or.inr ⟨by linarith, by linarith⟩
+    · rintro (h | h)
+      · exact Or.inl h.1
+      · exact Or.inr (by linarith [h.2])
+  · rw [not_or, not_lt, not_lt]
+end Stkcraft
+";
 
 // With Earth in front, a positive solar semi-angle separates the two
 // full phases. The middle condition includes annular overlap.

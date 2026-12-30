@@ -125,6 +125,7 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
         let inverses = 2 - stations + pair(from.tracking_satellite, to.tracking_satellite);
         let mut source = None;
         let (mut at_from, mut at_to) = (false, false);
+        let (mut az_from, mut az_to, mut sun_from, mut sun_to) = (false, false, false, false);
         let mut los = 0;
         let mut rates = false;
         let mut cones = 0;
@@ -135,6 +136,30 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 Some("sensorFov" | "tracking") => {}
                 Some(_) => return None,
                 None => match c.get("type")?.as_str()? {
+                    "azimuth" | "sunGroundElevation" => {
+                        use stkcraft_modules::access::{AccessEndpoint, AngleFilter};
+                        let f = AngleFilter::parse(c)?;
+                        if json!(f) != *c {
+                            return None;
+                        }
+                        match f {
+                            AngleFilter::Azimuth { endpoint, .. } => match endpoint {
+                                AccessEndpoint::From => az_from = true,
+                                AccessEndpoint::To => az_to = true,
+                            },
+                            AngleFilter::SunGroundElevation { endpoint, sun_source, .. } => {
+                                if source.is_some_and(|s| s != sun_source) {
+                                    return None;
+                                }
+                                source = Some(sun_source);
+                                match endpoint {
+                                    AccessEndpoint::From if from.station => sun_from = true,
+                                    AccessEndpoint::To if to.station => sun_to = true,
+                                    _ => return None,
+                                }
+                            }
+                        }
+                    }
                     "lighting" => {
                         use stkcraft_modules::access::{AccessEndpoint, LightingFilter};
                         let filter = LightingFilter::deserialize(c).ok()?;
@@ -156,9 +181,21 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 },
             }
         }
-        if g.lighting_tests != n * pair(at_from, at_to)
+        let angular = (az_from || az_to || sun_from || sun_to).then(stkcraft_modules::access::angle_contract);
+        if g.azimuth_tests != rays * pair(az_from, az_to)
+            || g.orbital_azimuth_tests != rays * pair(az_from && !from.station, az_to && !to.station)
+            || g.sun_ground_elevation_tests != n * pair(sun_from, sun_to)
+            || geometry.get("angles") != angular.as_ref()
+            || [
+                ("azimuthTests", g.azimuth_tests),
+                ("orbitalAzimuthTests", g.orbital_azimuth_tests),
+                ("sunGroundElevationTests", g.sun_ground_elevation_tests),
+                ("lightingTests", g.lighting_tests),
+            ]
+            .into_iter()
+            .any(|(key, count)| count == 0 && geometry.get(key).is_some())
+            || g.lighting_tests != n * pair(at_from, at_to)
             || geometry.get("lighting") != source.map(stkcraft_modules::access::lighting_contract).as_ref()
-            || (source.is_none() && geometry.get("lightingTests").is_some())
             || g.satellite_inverses != n * inverses
             || g.nadir != n * pair(from.nadir, to.nadir)
             || g.local_elevations != rays * (1 + u64::from(to.station))
@@ -189,7 +226,7 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 _ => return None,
             }
         }
-        let local = (g.local_elevations > 0).then(stkcraft_mathlib::formulas::access::horizontal_contract);
+        let local = (g.local_elevations > 0 || g.sun_ground_elevation_tests > 0).then(stkcraft_mathlib::formulas::access::horizontal_contract);
         let line = (g.line_of_sight > 0).then(line_of_sight_contract);
         // A rounded half-chord angle need not reproduce an inclusive cone edge.
         let cone = (g.conic > 0).then(stkcraft_mathlib::formulas::sensor::cone_contract);

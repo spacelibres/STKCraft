@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.154] - 2026-12-31
+
+### Changes
+
+- P2fb · 2026-12-31 · F5 / F7 · Constrain directed access by azimuth and Sun ground elevation. Use local north at sites and projected inertial velocity at spacecraft.
+
+### Migration
+
+- P2fb · Existing tracks keep their filters. Tracks with angle limits need compatible readers. Ground solar bounds default to DE440s. If older replies fail verification against the three refreshed direction and rate input fingerprints, recompute from the original project.
+
+### Validation
+
+- P2fb · Tested both reference frames and hidden sectors against independent Cartesian calculations, including a solar crossing with pinned DE440s and LSK. Reopened a saved track, matched ten historical sample windows across access, timeline and reports, and rejected stale filters. Lean checked the real interval lemma and all 50 scoped records.
+
+### Limitations
+
+- P2fb · Geometric angles use simultaneous states. No refraction, light time or completeness guarantee. Matched STK accuracy remains unmeasured.
+
 ## [0.1.153] - 2026-12-30
 
 ### Changes

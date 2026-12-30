@@ -166,6 +166,10 @@
 	Parent	Padre
 	Half angle	Semiángulo
 	Azimuth	Acimut
+	Angle limits	Límites angulares
+	Sun ground elevation	Altura solar en tierra
+	Across north	Por el norte
+	Select a ground site or its sensor	Seleccione un sitio terrestre o su sensor
 	Elevation	Elevación
 	Create object	Crear objeto
 	Rename object	Cambiar nombre del objeto

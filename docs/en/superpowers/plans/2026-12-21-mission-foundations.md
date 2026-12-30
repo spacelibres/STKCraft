@@ -2360,3 +2360,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Check six lighting conditions and reproduce rejection. Review visibility, solar sources, epochs and frames at both endpoints.
 2. Use one solar position for each access probe. Resolve intermediate penumbra between full sunlight and umbra. Preserve rejection indices and timing evidence.
 3. Check independent geometry, lighting reports, damaged evidence, incorrect sources and authorized projects. Verify command, Rust, MCP and report consistency, Lean and both builds.
+
+### P2fb · F5 / F7 · Directed angle constraints
+
+1. Check the STK angle and Sun references and reproduce missing constraints. Separate the local horizon from geocentric nadir.
+2. Share one solar source, use registered direction and nadir formulas and follow angular limits across north. Preserve the ordered rejection evidence.
+3. Test with independent geometry, narrow windows, saved views, reports and authorized replay. Check Lean inequalities, native and WASM builds.

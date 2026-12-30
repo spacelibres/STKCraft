@@ -35,6 +35,10 @@
 
 [![Access windows for three lighting conditions in the floating web timeline](../screenshots/web-lighting-access.png)](../screenshots/web-lighting-access.png)
 
+**[Azimuth limits](access-angles.md)** Three tracks use the same historical ISS → GPS sample. From top to bottom the ISS sectors are 90° to 270°, 270° through 0° to 90°, and 320° through 0° to 40°. Selecting a blue interval moves the 3D cursor. These tracks isolate angle tests with Earth obstruction disabled.
+
+[![A selected orbital azimuth window on the shared 3D clock](../screenshots/web-angles.png)](../screenshots/web-angles.png)
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |
@@ -45,7 +49,7 @@ West and East are synthetic ground stations at 30° N, height 0 km, at 10° E an
 
 The 300-second step makes the sampling effect visible. Choose **Include path boundaries** beside the step to increase the sample count from 23 to 27. Both missed coverage and expired display fall to zero in this example. The orbital model and the one-second link solver tolerance are unchanged.
 
-Select any image for the full resolution. These desktop and web captures use historical orbital elements. The constellation and chain views use zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
+Select any image for the full resolution. These desktop and web captures use historical orbital elements. The constellation, chain, lighting and azimuth views use zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
 
 ### Integration and versions
 

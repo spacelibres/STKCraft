@@ -166,6 +166,10 @@
 	Parent	親
 	Half angle	半角
 	Azimuth	方位角
+	Angle limits	角度範囲
+	Sun ground elevation	地上の太陽高度
+	Across north	北をまたぐ
+	Select a ground site or its sensor	地上地点またはそのセンサーを選択
 	Elevation	仰角
 	Create object	オブジェクトを作成
 	Rename object	オブジェクト名を変更

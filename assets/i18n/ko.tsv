@@ -166,6 +166,10 @@
 	Parent	상위
 	Half angle	반각
 	Azimuth	방위각
+	Angle limits	각도 범위
+	Sun ground elevation	지상 태양 고도
+	Across north	북쪽 통과
+	Select a ground site or its sensor	지상 지점 또는 해당 센서를 선택하세요
 	Elevation	고도각
 	Create object	객체 만들기
 	Rename object	객체 이름 바꾸기

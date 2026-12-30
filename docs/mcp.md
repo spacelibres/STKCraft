@@ -91,6 +91,7 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 - `--read-only` 在列举和执行时使用同一份清单。未绑定 CK 快照时，可执行 20 个已声明参数的只读命令。省略此选项时开放 31 个命令，另外 11 个为 `scenario.sample`、`scenario.new`、`scenario.set`、`object.create.satellite`、`object.create.facility`、`object.create.sensor`、`sensor.set`、`access.settings`、`timeline.set`、`timeline.remove` 和可写文件的 `report.generate`。只读限制作用于命令效果，应用仍可写诊断日志。绑定 CK 快照后两种模式均增加 kernel.pointing。
 - 对已有地球卫星调用 `report.preview`，传入 `kind=lighting` 和 `target`。默认要求宿主绑定 DE440s 和 naif0012.tls。按[光照时段](lighting-times.md)核对来源、半影和采样限制。
 - 同时要求可见性和光照时，在 `access.compute` 的 `constraints` 中为各端点添加 `lighting` 条件。核对 `stateContext.access.geometry.lighting` 和交越约束序号。参见[双端条件示例](lighting-times.md)。
+- [访问角度范围](access-angles.md)可用 `azimuth` 或 `sunGroundElevation`，明确端点与以度表示的闭区间。回放前检查 `stateContext.access.geometry.angles` 和太阳来源。
 - 当前工具名就是命令 ID。调用 `timeline.list` 获取名称，向 `timeline.compute` 传入已保存的 `name`。返回 `view`、按保存顺序重算的 `tracks` 和 `intervalReport`。隐藏仅改变显示，仍参加该视图的集合运算。需要单站结果时用 `access.compute`。将同一对象对、约束和 `stateContext.access.contextSha256` 作为 `expectedContextSha256` 传给 `report.preview`，可检查窗口是否仍与当前计算一致。预览拒绝 `path`，包括空值。
 - 本机支持 2025-11-25。所有目标支持 2025-06-18、2025-03-26 与旧版 2024-11-05。未知版本协商到 2025-06-18，未指定版本沿用旧版。所有成功结果均含 JSON 文本，2025-11-25 和 2025-06-18 的对象结果另有 `structuredContent`。新版参数错误用 `-32602`，引擎错误类别在 `error.data.class`。执行失败用 `isError=true`，内容 JSON 含 `class`。旧版引擎失败保持 `-32603`。请求上限 8 MiB，编码后的响应上限 64 MiB。超限分别返回 `-32600` 和 `-32603`。
 

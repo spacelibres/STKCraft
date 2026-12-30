@@ -3591,3 +3591,39 @@ fn lighting_constraint_editor_preserves_endpoints_and_access_evidence() {
     app.access_lighting = Default::default();
     assert!(read(app.track_filters()).is_none());
 }
+
+#[test]
+fn access_angles_editor_keeps_directed_angles_and_rejects_stale_results() {
+    use stkcraft_scenario::timeline::SunSource;
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+    e.execute("object.create.facility", &json!({"name":"Site","body":"earth","lat":47.,"lon":15.,"height":0.})).unwrap();
+    let shared = Arc::new(Mutex::new(e));
+    let mut app = StkApp::new(shared.clone());
+    app.access_from = Some("Site".into());
+    app.access_to = Some("ISS (ZARYA)".into());
+    app.access_min_elevation_on = false;
+    app.access_los = false;
+    app.from_azimuth_deg = Some([315., 45.]);
+    app.to_azimuth_deg = Some([20., 180.]);
+    app.access_lighting.from_ground_elevation_deg = Some([-12., 90.]);
+    app.access_lighting.sun_source = SunSource::AnalyticPreview;
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| app.draw_access(ui));
+    });
+    out.textures_delta.clear();
+    let constraints = app.access_constraints();
+    assert_eq!(constraints.len(), 3);
+    assert_eq!(constraints[0]["endpoint"], "from");
+    assert_eq!(constraints[1]["endpoint"], "to");
+    assert_eq!(constraints[2]["type"], "sunGroundElevation");
+    let mut e = shared.lock().unwrap();
+    let result = e
+        .execute("access.compute", &json!({"from":"Site","to":"ISS (ZARYA)","startMinutes":0.,"stopMinutes":10.,"constraints":constraints}))
+        .unwrap();
+    let read = |filters| AccessRun::from_result("Site".into(), "ISS (ZARYA)".into(), filters, e.scene_revision().unwrap(), result.clone());
+    assert!(read(app.track_filters()).is_some());
+    app.to_azimuth_deg = None;
+    assert!(read(app.track_filters()).is_none());
+}

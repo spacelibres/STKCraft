@@ -166,6 +166,10 @@
 	Parent	Übergeordnet
 	Half angle	Halbwinkel
 	Azimuth	Azimut
+	Angle limits	Winkelgrenzen
+	Sun ground elevation	Sonnenhöhe am Boden
+	Across north	Über Nord
+	Select a ground site or its sensor	Bodenpunkt oder dessen Sensor wählen
 	Elevation	Elevation
 	Create object	Objekt erstellen
 	Rename object	Objekt umbenennen

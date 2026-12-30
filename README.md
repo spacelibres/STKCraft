@@ -35,6 +35,10 @@
 
 [![浮动时间轴上同一对对象的三种光照条件与窗口](docs/screenshots/web-lighting-access.png)](docs/screenshots/web-lighting-access.png)
 
+**[方位角范围](docs/access-angles.md)** 三条轨道使用同一组历史 ISS → GPS 样例。从上到下，ISS 端的方位角范围分别为 90° 至 270°、270° 经 0° 至 90°、320° 经 0° 至 40°。点击蓝色窗口即可同步三维视图。为单独观察角度条件，示例关闭了地球遮挡判断。
+
+[![浮动时间轴选中航天器方位角窗口并同步三维视图](docs/screenshots/web-angles.png)](docs/screenshots/web-angles.png)
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |
@@ -45,7 +49,7 @@
 
 截图用 300 秒步长放大采样差异。点击步长右侧的“补入所有路径边界”，采样点从 23 个增至 27 个，本例的漏显和过期显示均归零。此操作只改进已求窗口的显示，不改变轨道模型或原始连接的 1 秒求解容差。
 
-点击任一截图查看原图。桌面与网页截图均使用历史轨道根数。星座和链路示例使用默认的零地球定向参数，其他截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
+点击任一截图查看原图。桌面与网页截图均使用历史轨道根数。星座、链路、光照和方位角示例使用默认的零地球定向参数。其余截图采用 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
 
 ### 工程与版本
 

@@ -587,9 +587,13 @@ pub(super) fn tracks(
                         stkcraft_engine::SunSource::AnalyticPreview => lang.t("Low precision lighting preview"),
                     });
                 }
-                for filter in row.constraints.iter().take(9).filter(|f| f.get("type").and_then(serde_json::Value::as_str) != Some("lighting")) {
+                for filter in row.constraints.iter().take(13).filter(|f| f.get("type").and_then(serde_json::Value::as_str) != Some("lighting")) {
                     text.push('\n');
-                    text.push_str(&filter.to_string());
+                    if let Some(angle) = stkcraft_scenario::timeline::AngleFilter::parse(filter) {
+                        text.push_str(&angle.caption([lang.t("From"), lang.t("To"), lang.t("Azimuth"), lang.t("Sun ground elevation")]));
+                    } else {
+                        text.push_str(&filter.to_string());
+                    }
                 }
                 text
             });

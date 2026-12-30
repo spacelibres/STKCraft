@@ -166,6 +166,10 @@
 	Parent	Parent
 	Half angle	Demi-angle
 	Azimuth	Azimut
+	Angle limits	Limites angulaires
+	Sun ground elevation	Hauteur du Soleil au sol
+	Across north	Par le nord
+	Select a ground site or its sensor	Choisir un site au sol ou son capteur
 	Elevation	Élévation
 	Create object	Créer un objet
 	Rename object	Renommer l'objet

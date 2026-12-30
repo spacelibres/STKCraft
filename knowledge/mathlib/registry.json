@@ -60,7 +60,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.aer.localHorizontal",
-        "inputsSha256": "f92b045cff0f4eafda7bb86a3b108ce0fbb0e6f083502cfde6417b522a7973d2",
+        "inputsSha256": "362637d5b60bc8aeb2866015ef93dbf1305756e1f785cd0856880a5c3df7bf98",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Inverse atan2 conventions and zenith handling, local-axis construction and numerical error.",
@@ -133,7 +133,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.aer.localRates",
-        "inputsSha256": "fe8c44cc97db44c74bb1b52fc97fc6bfafacf4dea36db29ad5e21fb5a23835fe",
+        "inputsSha256": "2f562d87ce474f183b4a2da7cfbb03444498625fc95344ee466fbf4cf745be0e",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Elevation derivative, singularity threshold, frame motion and numerical error.",
@@ -1359,7 +1359,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.geodetic.motion",
-        "inputsSha256": "3d44288fcecdedc07a6200d1d6dbce618096aab47376c68b8f9a0cb574d30c02",
+        "inputsSha256": "3cef916026c0981935ffbb4921cb29b3aeaa15fc714ba8affc17a87228536c0f",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
