@@ -17,7 +17,7 @@ pub(crate) enum StopReason {
 }
 
 pub(crate) enum AnalysisIntent {
-    Timeline { name: String },
+    Timeline { name: String, order: Option<stkcraft_engine::intervals::DurationOrder> },
     Access { from: String, to: String, constraints: Vec<serde_json::Value>, sampling: Option<AccessSettings> },
     Report { draft: ReportDraft, output: ReportOutput },
 }
@@ -463,7 +463,7 @@ impl StkApp {
             Ok(engine) => {
                 let current = pending.job.is_current(&engine)
                     && match &pending.intent {
-                        AnalysisIntent::Timeline { name } => self.timeline.view_name == *name,
+                        AnalysisIntent::Timeline { name, .. } => self.timeline.view_name == *name,
                         AnalysisIntent::Access { from, to, constraints, sampling } => {
                             self.access_from.as_ref() == Some(from)
                                 && self.access_to.as_ref() == Some(to)
@@ -512,11 +512,11 @@ impl StkApp {
             _ => None,
         };
         match pending.intent {
-            AnalysisIntent::Timeline { .. } => {
+            AnalysisIntent::Timeline { order, .. } => {
                 if let Some(notice) = notice {
                     self.timeline.view_status = notice.into();
                 } else {
-                    self.finish_timeline_view(result);
+                    self.finish_timeline_view(result, order);
                 }
             }
             AnalysisIntent::Access { from, to, constraints, .. } => {

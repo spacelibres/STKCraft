@@ -7,6 +7,9 @@ use stkcraft_scenario::timeline::{MAX_PINNED_INTERVALS, MAX_TRACKS};
 use stkcraft_time::TimeSpan;
 use stkcraft_trace::{function_result, json};
 
+mod routing;
+pub use routing::{DurationOrder, DurationRoute, RouteStep, route_by_duration};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Any,

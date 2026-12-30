@@ -2,6 +2,7 @@
 use super::*;
 use layers::{Layer, Layers};
 use stkcraft_engine::EngineError;
+use stkcraft_engine::intervals::DurationOrder;
 use stkcraft_scenario::timeline::{TimelineTrack, TimelineView};
 use stkcraft_trace::function_result;
 
@@ -46,18 +47,33 @@ impl TimelineState {
                 (Icon::Save, !self.layers.rows.is_empty() && valid, if known { "Update view" } else { "Save view" }, "ui.timeline.save"),
                 (Icon::Delete, known, "Delete view", "ui.timeline.delete"),
                 (Icon::Link, !self.layers.rows.is_empty() && valid, if chain { "Update chain" } else { "Save chain" }, "ui.timeline.chain_save"),
-                (Icon::Access, chain, "Compute chain", "ui.timeline.chain_run"),
+                (Icon::GapLarge, chain, "Longest remaining path", "ui.timeline.chain_run"),
+                (Icon::GapSmall, chain, "Shortest remaining path", "ui.timeline.chain_shortest"),
             ] {
-                if tool(ui, icon, lang.t(label), enabled && idle, false).clicked() {
+                let selected = self.layers.chain.as_ref().is_some_and(|summary| {
+                    summary.name == self.view_name
+                        && matches!(
+                            (id, summary.route.order),
+                            ("ui.timeline.chain_run", DurationOrder::Longest) | ("ui.timeline.chain_shortest", DurationOrder::Shortest)
+                        )
+                });
+                if tool(ui, icon, lang.t(label), enabled && idle, selected).clicked() {
                     command = Some(id);
                 }
             }
             if !self.view_status.is_empty() {
                 ui.label(&self.view_status);
-            } else if let Some((name, series)) = &self.layers.chain
-                && name == &self.view_name
+            } else if let Some(summary) = &self.layers.chain
+                && summary.name == self.view_name
             {
-                ui.monospace(format!("{} · {} · {:.3} s", lang.t("Chain"), series.windows.len(), series.total_seconds));
+                let series = &summary.route.coverage.any;
+                ui.monospace(format!(
+                    "{} · {:.3} s · {} {}",
+                    series.windows.len(),
+                    series.total_seconds,
+                    lang.t("Handovers"),
+                    summary.route.handovers
+                ));
             } else if idle && self.layers.rows.is_empty() && !known && !chain {
                 ui.label(lang.t("Pin a track to save a view"));
             }
@@ -108,18 +124,32 @@ impl StkApp {
     /// Open a stored chain in the floating editor and start the normal background
     /// computation. A true result only acknowledges submission.
     pub fn open_chain(&mut self, name: &str) -> bool {
+        let submitted = self.open_chain_with_order(name, DurationOrder::Longest);
+        function_result("ui::StkApp::open_chain", || json!({"input":{"name_bytes":name.len()},"output":{"submitted":submitted},"error":!submitted}));
+        submitted
+    }
+
+    /// Request a particular remaining-duration policy. The same request
+    /// identity is checked when the background response reaches the editor.
+    pub fn open_chain_with_order(&mut self, name: &str, order: DurationOrder) -> bool {
         let submitted = if self.panel_analysis.is_some() || self.startup_analysis.is_some() || stkcraft_scenario::validate_object_name(name).is_err()
         {
             false
         } else {
             let previous = std::mem::replace(&mut self.timeline.view_name, name.to_owned());
-            let ok = self.view_command("chain_run");
+            let ok = self.view_command(match order {
+                DurationOrder::Longest => "chain_run",
+                DurationOrder::Shortest => "chain_shortest",
+            });
             if !ok {
                 self.timeline.view_name = previous;
             }
             ok
         };
-        function_result("ui::StkApp::open_chain", || json!({"input":{"name_bytes":name.len()},"output":{"submitted":submitted},"error":!submitted}));
+        function_result(
+            "ui::StkApp::open_chain_with_order",
+            || json!({"input":{"name_bytes":name.len(),"order":format!("{order:?}")},"output":{"submitted":submitted},"error":!submitted}),
+        );
         submitted
     }
 
@@ -169,9 +199,15 @@ impl StkApp {
                     self.timeline.view_name.clear();
                     self.timeline.view_status = self.language.t("Save the project to keep changes").into();
                 }
-                "replay" | "chain_run" => {
-                    let job = e.start_analysis(if action == "chain_run" { "chain.access" } else { "timeline.compute" }, params)?;
-                    self.panel_analysis = Some(PanelAnalysis { job, intent: AnalysisIntent::Timeline { name }, stopping: None });
+                "replay" | "chain_run" | "chain_shortest" => {
+                    let (job, order) = if action == "replay" {
+                        (e.start_analysis("timeline.compute", params)?, None)
+                    } else {
+                        let (order, mode) =
+                            if action == "chain_shortest" { (DurationOrder::Shortest, "shortest") } else { (DurationOrder::Longest, "longest") };
+                        (e.start_analysis("chain.access", json!({"name":name,"durationOrder":mode}))?, Some(order))
+                    };
+                    self.panel_analysis = Some(PanelAnalysis { job, intent: AnalysisIntent::Timeline { name, order }, stopping: None });
                     self.timeline.view_status.clear();
                 }
                 _ => return Err(EngineError::StaleAnalysis),
@@ -179,7 +215,7 @@ impl StkApp {
             Ok(())
         })();
         function_result("ui::timeline::view_command", || {
-            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
+            json!({"input":{"save":action=="save","delete":action=="delete","replay":action=="replay","chain_run":action=="chain_run","chain_shortest":action=="chain_shortest","chain_save":action=="chain_save","name_bytes":self.timeline.view_name.len()},
             "output":{"pending":self.panel_analysis.is_some(),"dirty":self.dirty,"open":self.timeline.views_open},"error":result.is_err()})
         });
         if let Err(error) = result {
@@ -191,7 +227,7 @@ impl StkApp {
 
     /// Recheck under the publish lock. A remote edit can arrive between the
     /// mailbox poll and this call. No row from a failed batch is installed.
-    pub(crate) fn finish_timeline_view(&mut self, result: Result<(serde_json::Value, SceneRevision), EngineError>) {
+    pub(crate) fn finish_timeline_view(&mut self, result: Result<(serde_json::Value, SceneRevision), EngineError>, order: Option<DurationOrder>) {
         let name_bytes = self.timeline.view_name.len();
         let applied = (|| {
             let (mut value, revision) = result?;
@@ -200,25 +236,31 @@ impl StkApp {
             let scene = e.require_scenario()?;
             let projected;
             let mut summary = None;
-            let view = if let Some(report) = value.get("chain") {
+            if e.scene_revision().as_ref() != Some(&revision) || value.get("chain").is_some() != order.is_some() {
+                return Err(EngineError::StaleAnalysis);
+            }
+            let view = if let Some(order) = order {
                 let Some(stkcraft_scenario::ObjectRef::Chain(c)) = scene.object(&self.timeline.view_name) else {
                     return Err(EngineError::StaleAnalysis);
                 };
-                if report["objectId"] != c.object_id || report["definition"] != json!(c.definition) {
-                    return Err(EngineError::StaleAnalysis);
+                let route = stkcraft_engine::intervals::checked_chain_route(c, &value, order)?;
+                let node = |id| scene.object_by_id(id).map(|o| o.name().to_owned()).ok_or(EngineError::StaleAnalysis);
+                let mut paths = Vec::new();
+                for path in c.definition.strands()? {
+                    let mut labels = vec![node(c.definition.start_id)?];
+                    for i in path {
+                        let connection = c.definition.connections.get(i).ok_or(EngineError::AnalysisWorker)?;
+                        labels.push(node(connection.to_id)?);
+                    }
+                    paths.push(labels.join(" → "));
                 }
-                let windows = stkcraft_engine::intervals::windows_from_result(&report["complete"]).ok_or(EngineError::AnalysisWorker)?;
-                let series = stkcraft_engine::intervals::Series::from_windows(windows)?;
-                if stkcraft_engine::intervals::series_json(&series) != report["complete"] {
-                    return Err(EngineError::AnalysisWorker);
-                }
-                summary = Some((c.name.clone(), series));
+                summary = Some(layers::ChainSummary { name: c.name.clone(), route, paths });
                 projected = c.timeline()?;
                 &projected
             } else {
                 scene.timeline_views().iter().find(|v| v.name == self.timeline.view_name).ok_or(EngineError::StaleAnalysis)?
             };
-            if e.scene_revision().as_ref() != Some(&revision) || value.get("view") != Some(&json!(view)) {
+            if value.get("view") != Some(&json!(view)) {
                 return Err(EngineError::StaleAnalysis);
             }
             let results = value
@@ -281,7 +323,7 @@ impl StkApp {
             Ok(())
         })();
         function_result("ui::timeline::finish_timeline_view", || {
-            json!({"input":{"name_bytes":name_bytes,"time_scale":"TAI","frame":"ECEF"},
+            json!({"input":{"name_bytes":name_bytes,"duration_order":order.map(|v|format!("{v:?}")),"time_scale":"TAI","frame":"ECEF"},
             "output":{"published":applied.is_ok(),"startup_interval_command":self.timeline.startup_intervals,"startup_aer":self.timeline.startup_aer,"aer_mode":format!("{:?}",self.aer_mode),"rows":self.timeline.layers.rows.len(),"selected":self.timeline.layers.selected},"error":applied.is_err()})
         });
         let start = std::mem::take(&mut self.timeline.startup_intervals);

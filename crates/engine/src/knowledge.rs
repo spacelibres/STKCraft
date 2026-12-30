@@ -287,6 +287,10 @@ fn knowledge_formulas() -> Result<Vec<FormulaInfo>, EngineError> {
                         "chainLemma":{"theorem":"Stkcraft.chain_access","proofSha256":stkcraft_mathlib::CHAIN_PROOF_SHA256,
                             "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"givenPathFamilyAndLinkWindows",
                             "remaining":["graphEnumeration","eventCompleteness","physicalAccuracy","rustCorrespondence"]},
+                        "routingLemma":{"theorem":"Stkcraft.duration_routing","proofSha256":stkcraft_mathlib::ROUTING_PROOF_SHA256,
+                            "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"remainingDurationOrderAndLongestCoverageBoundPerComponent",
+                            "requires":["validWindows","furthestValidEnd","instantSwitch","commonEpoch"],
+                            "remaining":["eventCompleteness","physicalAccuracy","rustCorrespondence"]},
                         "finiteSetLemma":{"theorem":"Stkcraft.timeline_group","proofSha256":stkcraft_mathlib::TRANSITION_PROOF_SHA256,
                             "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"oneGroupedUpdateAndDistinctVotes"}
                     });

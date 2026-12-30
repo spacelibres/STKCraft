@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-30 · P2es
+更新于 2026-12-30 · P2et
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -72,6 +72,12 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2et · 按剩余时长选路
+
+本地 `chain.access` 省略 `durationOrder` 时沿用原覆盖报告。用 `{"name":"Relay","durationOrder":"longest"}` 取得选路报告。桌面时间轴默认选最长，也能选择最短 `shortest`，共用 `stkcraft_report::intervals::route_by_duration`。首次接入或当前路径失效时，按各路径当前窗口的剩余时间排序，同值取较小路径号。新路径出现不会抢占。[STK 路径分析](https://help.agi.com/stk/Content/chains/chain_optimalpath.htm) 描述了采样方式。本实现直接使用已求得的 TAI 左闭右开窗口边界决策。
+
+按序读取 `chain.routing.segments`。`rankedStrands` 和 `strandNumber` 对应路径，`windowNumber` 指向该路径的窗口，编号均从 1 开始。只有无间断换路才计入切换次数。用同一链路上下文核对十进制纳秒和选路摘要。Lean 核验剩余时长排序，并在窗口有效、决策合法、瞬时切换的前提下证明最长策略覆盖单个连续区间所需步数最少。链路物理、窗口求解精度、Rust 实现精化及 STK 对测仍待验证。托管权限保持不变。
 
 ### P2es · 有向链路
 

@@ -699,6 +699,24 @@
           "physicalAccuracy"
         ],
         "requiresTransitions": true,
+        "routingLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "a021afee90c1f818dfb25e978e56bb68d12dca8be46ceb1196a64f0157c1b38b",
+          "remaining": [
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "requires": [
+            "validWindows",
+            "furthestValidEnd",
+            "instantSwitch",
+            "commonEpoch"
+          ],
+          "scope": "remainingDurationOrderAndLongestCoverageBoundPerComponent",
+          "theorem": "Stkcraft.duration_routing"
+        },
         "rust": "stkcraft_compute_api::timeline::durations::checked_durations",
         "scope": "reportedIntegerDurationsOnly",
         "timeScale": "TAI",

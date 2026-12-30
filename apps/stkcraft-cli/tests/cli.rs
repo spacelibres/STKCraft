@@ -1272,6 +1272,8 @@ fn native_task_stdio_matches_iss_tracks_access_timeline_and_reports() {
         assert!(init["result"]["capabilities"]["tasks"]["requests"]["tools"]["call"].is_object());
         let tasks = [
             ("chain.access", json!({"name":"Relay","includeTransitions":true})),
+            ("chain.access", json!({"name":"Relay","includeTransitions":true,"durationOrder":"longest"})),
+            ("chain.access", json!({"name":"Relay","durationOrder":"shortest"})),
             ("propagate.track", json!({"name":"Cubic","frame":"ecef","sampleSeconds":37})),
             ("access.compute", json!({"from":"YARL","to":"Cubic","constraints":["los"]})),
             ("timeline.compute", json!({"name":"Daily"})),

@@ -7,6 +7,9 @@
 	Save chain	将轨道存为链路
 	Update chain	更新链路
 	Compute chain	计算链路
+	Longest remaining path	剩余时间最长的路径
+	Shortest remaining path	剩余时间最短的路径
+	Handovers	切换次数
 	Constellation	星座
 	Constellations	星座组
 	Members	成员
