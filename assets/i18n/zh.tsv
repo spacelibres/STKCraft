@@ -2,6 +2,11 @@
 # 第一列为上下文（普通标签为空），第二列是英文原文（查找键），第三列是译文。
 # 不翻译命令 ID、关键字、产品名与用户数据；缺失键在显示时回退英文。
 	Play	播放
+	Chain	链路
+	Chains	链路组
+	Save chain	将轨道存为链路
+	Update chain	更新链路
+	Compute chain	计算链路
 	Constellation	星座
 	Constellations	星座组
 	Members	成员

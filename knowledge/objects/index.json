@@ -57,7 +57,7 @@
   {
     "objectType": "Chain",
     "displayName": "Chain",
-    "status": "planned",
+    "status": "available",
     "parentTypes": [
       "Scenario"
     ]

@@ -2306,3 +2306,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Persist ordered physical member IDs, reject invalid references and test rename, cascade removal, undo and reopen.
 2. Compare a directed group query with the same explicit timeline tracks, including simultaneous windows, filters and transitions. Reject invalid bounds and empty queries.
 3. Check the desktop inspector, browser member filter, generated Skills, local MCP and hosted denial. Keep multi-hop chains and independent STK verification open.
+
+### P2es · F15 / H4 · Directed chains
+
+1. Persist endpoint IDs, directed links and filters. Reject unused links, cycles, repeated pairs and references to groups. Check removal and undo.
+2. Solve each leg once. Intersect the windows on each complete path, then take their union. Check that a simultaneous pair on different relays cannot produce a path.
+3. Check the object tree, saved timeline isolation, local MCP, generated Skill and hosted denial. Verify reported tick arithmetic separately from event detection and STK comparison.

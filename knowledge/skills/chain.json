@@ -3,37 +3,116 @@
   "id": "skill.chain",
   "objectType": "Chain",
   "displayName": "Chain",
-  "status": "planned",
+  "status": "available",
   "parentTypes": [
     "Scenario"
   ],
   "properties": [
     {
-      "key": "nodes",
-      "valueType": "array",
+      "key": "name",
+      "valueType": "string",
       "required": true,
-      "description": "Ordered chain nodes"
+      "description": "Unique chain name"
     },
     {
-      "key": "chainType",
-      "valueType": "enum",
-      "required": false,
-      "description": "Chain type"
+      "key": "definition",
+      "valueType": "object",
+      "required": true,
+      "description": "Physical startId, endId and 1–8 directed connections. Each link requires filters.los=true. No cycles or unused links."
     }
   ],
-  "commands": [],
+  "commands": [
+    {
+      "id": "object.create.chain",
+      "label": "Create Chain",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "definition"
+      ]
+    },
+    {
+      "id": "chain.set",
+      "label": "Set Chain Connections",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "definition"
+      ]
+    },
+    {
+      "id": "chain.access",
+      "label": "Compute Chain Access",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "effect": "destructive",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "effect": "destructive",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    }
+  ],
   "constraints": [],
   "formulas": [
     {
       "id": "access.visibility.lineOfSight",
-      "role": "access"
+      "role": "connection visibility"
+    },
+    {
+      "id": "access.event.bracket",
+      "role": "detected connection events"
+    },
+    {
+      "id": "access.interval.accumulate",
+      "role": "simultaneous legs within a strand and union across strands"
     }
   ],
   "docs": [
     {
-      "title": "路线图",
-      "path": "docs/roadmap.md"
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "公式库",
+      "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "639ace125ec0"
+  "contentHash": "0bbc8f3ab46c"
 }

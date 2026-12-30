@@ -1,0 +1,202 @@
+//! Exercise the public engine, never inject precomputed windows.
+use serde_json::{Value, json};
+use stkcraft_engine::Engine;
+
+#[cfg(test)]
+fn network() -> (Engine, Value) {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &Value::Null).unwrap();
+    for (name, longitude) in [("East", 11.), ("West", 10.), ("Far", 170.)] {
+        e.execute("object.create.facility", &json!({"name":name,"body":"earth","lat":30.,"lon":longitude,"height":0.})).unwrap();
+    }
+    let id = |name| e.require_scenario().unwrap().object(name).unwrap().id();
+    let (s, t, r) = (id("West"), id("East"), id("ISS (ZARYA)"));
+    let args = json!({"name":"Relay","definition":{"startId":s,"endId":t,"connections":[
+        {"fromId":r,"toId":t,"filters":{"los":true}},
+        {"fromId":s,"toId":r,"filters":{"los":true,"minElevationDeg":5.0}}
+    ]}});
+    (e, args)
+}
+
+#[test]
+fn chain_jobs_reject_replaced_connections_even_if_the_name_and_endpoints_survive() {
+    let (mut engine, mut edit) = network();
+    let args = json!({"name":"Relay"});
+    assert!(engine.prepare_analysis("chain.access", args.clone()).is_err());
+    engine.execute("object.create.chain", &edit).unwrap();
+    let job = engine.prepare_analysis("chain.access", args.clone()).unwrap();
+    edit["definition"]["connections"][1]["filters"]["minElevationDeg"] = json!(25.);
+    engine.execute("chain.set", &edit).unwrap();
+    assert!(matches!(job.run().publish(&engine), Err(stkcraft_engine::EngineError::StaleAnalysis)));
+    let mut job = engine.prepare_analysis("chain.access", args.clone()).unwrap();
+    job.set_cancel_probe(|_| true);
+    assert!(matches!(job.run().publish(&engine), Err(stkcraft_engine::EngineError::AnalysisCancelled)));
+    let result = engine.prepare_analysis("chain.access", args.clone()).unwrap().run().publish(&engine).unwrap();
+    assert_eq!(result, engine.execute("chain.access", &args).unwrap());
+}
+
+#[test]
+fn parallel_routes_do_not_splice_disjoint_relays_or_double_count_overlap() {
+    let (mut e, mut edit) = network();
+    let gps = e.require_scenario().unwrap().object("GPS BIIR-5").unwrap().id();
+    let s = edit["definition"]["startId"].as_u64().unwrap();
+    let t = edit["definition"]["endId"].as_u64().unwrap();
+    let links = edit["definition"]["connections"].as_array_mut().unwrap();
+    links.push(json!({"fromId":s,"toId":gps,"filters":{"los":true}}));
+    links.push(json!({"fromId":gps,"toId":t,"filters":{"los":true}}));
+    let id = e.execute("object.create.chain", &edit).unwrap()["objectId"].clone();
+    let request = json!({"name":"Relay"});
+    let a = e.execute("chain.access", &request).unwrap();
+    let lanes = &a["chain"]["strands"];
+    assert_eq!(lanes.as_array().unwrap().len(), 2);
+    assert_eq!(lanes[1]["connectionNumbers"], json!([3, 4]));
+    // Independent reference: classify every elementary span of the four legs
+    // using a Boolean expression on its left endpoint in signed TAI ticks.
+    let tick = |w: &Value, k: &str| w[k].as_str().unwrap().parse::<i128>().unwrap();
+    let intervals =
+        |v: &Value| v["windows"].as_array().unwrap().iter().map(|w| (tick(w, "startOffsetNs"), tick(w, "endOffsetNs"))).collect::<Vec<_>>();
+    let mut legs = vec![];
+    for item in a["tracks"].as_array().unwrap() {
+        let v = stkcraft_engine::intervals::windows_from_result(item).unwrap();
+        let ns = |x| stkcraft_time::TimeSpan::from_seconds_f64(x * 60.).unwrap().as_nanoseconds();
+        legs.push(v.into_iter().map(|(a, b)| (ns(a), ns(b))).collect::<Vec<_>>());
+    }
+    let edges = legs.iter().flatten().flat_map(|&(a, b)| [a, b]).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+    let mut reference: Vec<(i128, i128)> = vec![];
+    let mut overlap = 0;
+    for edge in edges.windows(2) {
+        let (lo, hi) = (edge[0], edge[1]);
+        let active = |i: usize| legs[i].iter().any(|&(a, b)| a <= lo && lo < b);
+        let (iss, gps) = (active(0) && active(1), active(2) && active(3));
+        if iss && gps {
+            overlap += hi - lo;
+        }
+        if iss || gps {
+            if let Some(last) = reference.last_mut().filter(|l| l.1 == lo) {
+                last.1 = hi;
+            } else {
+                reference.push((lo, hi));
+            }
+        }
+    }
+    assert!(!reference.is_empty());
+    assert!(overlap > 0);
+    assert_eq!(reference, intervals(&a["chain"]["complete"]));
+    assert_eq!(reference.iter().map(|(a, b)| b - a).sum::<i128>(), tick(&a["chain"]["complete"], "totalNs"));
+    // Both relays still have one live leg, but neither has a complete route.
+    for i in [0, 2] {
+        edit["definition"]["connections"][i]["filters"]["rangeKm"] = json!([0., 1.]);
+    }
+    assert_eq!(e.execute("chain.set", &edit).unwrap()["objectId"], id);
+    let b = e.execute("chain.access", &request).unwrap();
+    assert_ne!(a["chain"]["contextSha256"], b["chain"]["contextSha256"]);
+    assert!(b["intervalReport"]["any"]["count"].as_u64().unwrap() > 0);
+    assert_eq!(b["chain"]["complete"]["count"], 0);
+    assert_eq!(b["chain"]["gaps"]["totalNs"], b["intervalReport"]["spanNs"]);
+}
+
+#[test]
+fn enumerate_all_directed_four_node_networks_against_a_fixed_path_catalog() {
+    use stkcraft_scenario::{
+        chain::{ChainDefinition, Connection},
+        timeline::TrackFilters,
+    };
+    let candidates = [(1, 2), (1, 3), (1, 4), (2, 3), (3, 2), (2, 4), (3, 4)];
+    for mask in 0..128 {
+        let connections = candidates
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask & (1 << i) != 0)
+            .map(|(_, &(from_id, to_id))| Connection { from_id, to_id, filters: TrackFilters { los: true, ..Default::default() } })
+            .collect();
+        let graph = ChainDefinition { start_id: 1, end_id: 4, connections };
+        let mut used = std::collections::BTreeSet::new();
+        let mut expected = vec![];
+        for path in [vec![1, 4], vec![1, 2, 4], vec![1, 3, 4], vec![1, 2, 3, 4], vec![1, 3, 2, 4]] {
+            let indices =
+                path.windows(2).map(|p| graph.connections.iter().position(|e| (e.from_id, e.to_id) == (p[0], p[1]))).collect::<Option<Vec<_>>>();
+            if let Some(indices) = indices {
+                used.extend(indices.iter().copied());
+                expected.push(indices);
+            }
+        }
+        if expected.is_empty() || mask & 24 == 24 || used.len() != graph.connections.len() {
+            assert!(graph.strands().is_err(), "{mask}");
+        } else {
+            expected.sort();
+            assert_eq!(graph.strands().unwrap(), expected, "{mask}");
+        }
+    }
+}
+
+#[test]
+fn directed_relay_is_the_intersection_of_the_actual_legs() {
+    let (mut e, create) = network();
+    let chain = e.execute("object.create.chain", &create).unwrap();
+    assert_eq!(chain["kind"], "chain");
+    assert_eq!(chain["definition"], create["definition"]);
+    let query = json!({"name":"Relay","includeTransitions":true});
+    let revision = e.scene_revision();
+    let original = e.require_scenario().unwrap().to_json_bytes().unwrap();
+    let out = e.execute("chain.access", &query).unwrap();
+    assert_eq!(revision, e.scene_revision());
+    assert_eq!(original, e.require_scenario().unwrap().to_json_bytes().unwrap());
+    assert!(e.require_scenario().unwrap().timeline_views().is_empty());
+    assert_eq!(out["chain"]["objectId"], chain["objectId"]);
+    assert_eq!(out["chain"]["strands"][0]["connectionNumbers"], json!([2, 1]));
+    assert!(out["chain"]["complete"]["count"].as_u64().unwrap() > 0);
+    assert_eq!(out["chain"]["complete"], out["intervalReport"]["all"]);
+    assert_eq!(out["chain"]["complete"], out["chain"]["strands"][0]["access"]);
+    assert_eq!(out["chain"]["sourceSetSha256"], out["intervalReport"]["sourceSetSha256"]);
+    e.execute("timeline.set", &json!({"view":out["view"]})).unwrap();
+    let snapshot = e.execute("timeline.compute", &query).unwrap();
+    assert_eq!(snapshot["tracks"], out["tracks"]);
+    assert_eq!(snapshot["intervalReport"], out["intervalReport"]);
+    assert!(e.execute("chain.access", &json!({"name":"Relay","includeTransitions":null})).is_err());
+}
+
+#[test]
+fn graph_errors_are_transactional_and_cannot_be_restored_from_disk() {
+    let (mut e, create) = network();
+    let chain = e.execute("object.create.chain", &create).unwrap();
+    let before = e.require_scenario().unwrap().to_json_bytes().unwrap();
+    let def = &create["definition"];
+    let links = &def["connections"];
+    let back = json!({"fromId":def["endId"],"toId":def["startId"],"filters":{"los":true}});
+    let dangling = json!({"fromId":def["startId"],"toId":999999,"filters":{"los":true}});
+    let mut no_los = links.clone();
+    no_los[1]["filters"] = json!({});
+    for bad in [
+        json!([]),
+        json!([links[0]]),
+        json!([links[1], links[0], back]),
+        json!([links[1], links[0], links[0]]),
+        json!([links[1], links[0], dangling]),
+        no_los,
+        json!(vec![links[0].clone(); 9]),
+        json!([1]),
+        Value::Null,
+    ] {
+        let mut input = create.clone();
+        input["definition"]["connections"] = bad;
+        assert!(e.execute("chain.set", &input).is_err(), "{input}");
+        let mut archive: Value = serde_json::from_slice(&before).unwrap();
+        archive["chains"][0]["definition"] = input["definition"].clone();
+        assert!(stkcraft_scenario::Scenario::from_json_bytes(&serde_json::to_vec(&archive).unwrap()).is_err(), "{archive}");
+    }
+    assert_eq!(before, e.require_scenario().unwrap().to_json_bytes().unwrap());
+    assert!(e.execute("object.create.constellation", &json!({"name":"Group","memberIds":[chain["objectId"]]})).is_err());
+    for id in ["object.state", "object.visible"] {
+        assert!(e.execute(id, &json!({"name":"Relay"})).is_err());
+    }
+    e.execute("object.rename", &json!({"name":"East","newName":"Renamed"})).unwrap();
+    let saved = e.require_scenario().unwrap().to_json_bytes().unwrap();
+    let mut restored = Engine::new();
+    restored.scenario = Some(stkcraft_scenario::Scenario::from_json_bytes(&saved).unwrap());
+    let info = json!({"name":"Relay"});
+    assert_eq!(restored.execute("object.info", &info).unwrap(), chain);
+    restored.execute("object.remove", &json!({"name":"Renamed"})).unwrap();
+    assert!(restored.execute("object.info", &info).is_err());
+    restored.execute("edit.undo", &Value::Null).unwrap();
+    assert_eq!(restored.execute("object.info", &info).unwrap(), chain);
+}

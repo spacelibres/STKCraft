@@ -36,7 +36,8 @@ impl Scenario {
         let count = member_ids.len();
         let result = (|| {
             validate_object_name(name)?;
-            let physical = self.objects().into_iter().filter(|o| !matches!(o, ObjectRef::Constellation(_))).map(ObjectRef::id).collect();
+            let physical =
+                self.objects().into_iter().filter(|o| !matches!(o, ObjectRef::Constellation(_) | ObjectRef::Chain(_))).map(ObjectRef::id).collect();
             validate_members(&member_ids, &physical)?;
             if create {
                 self.ensure_new_name(name)?;

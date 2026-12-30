@@ -17,13 +17,17 @@
 
 [![Constellation inspector with two ground stations selected beside the scene tree and Earth orbits](../screenshots/en-constellation.png)](../screenshots/en-constellation.png)
 
+**Multi-hop access** Pin directed tracks with line of sight, enter a name in the timeline view editor and choose **Save chain**, then **Compute chain**. The blue Relay row shows when Goldstone can reach Madrid through at least one complete route. Each relay needs both legs at the same time.
+
+[![Four connection tracks and the combined Relay row below the globe, with the directed links in Properties](../screenshots/en-chain.png)](../screenshots/en-chain.png)
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |
 | **Access analysis** | **Orbit report** |
 | [![Goldstone to ISS constraints, window times and durations](../screenshots/en-access.png)](../screenshots/en-access.png) | [![ISS orbit preview showing ICRF coordinates in kilometres against elapsed TAI minutes](../screenshots/en-orbit-report.png)](../screenshots/en-orbit-report.png) |
 
-Select any image for the full resolution. These desktop captures use the built-in demo scenario with historical orbital elements. The constellation view shows the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
+Select any image for the full resolution. These desktop captures use the built-in demo scenario with historical orbital elements. The constellation and chain views show the warning for zero default Earth orientation parameters. Other captures use IERS Bulletin A predictions. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
 
 ### Integration and versions
 

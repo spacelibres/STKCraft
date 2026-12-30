@@ -4,6 +4,33 @@ use crate::panel::workspace::Frame;
 use stkcraft_render::universe::{CameraButton, CameraInput, EarthViewport, WheelUnit};
 
 #[test]
+fn chains_filter_the_actual_relays_in_path_order_and_never_become_points() {
+    use crate::panel::workspace::Catalog;
+    let mut rows = json!({"objects":[
+        {"kind":"chain","objectId":5,"name":"<Chain>","definition":{"startId":4,"endId":2,"connections":[
+            {"fromId":3,"toId":2,"filters":{"los":true}},{"fromId":4,"toId":3,"filters":{"los":true}}
+        ]}},
+        {"kind":"satellite","objectId":3,"name":"Relay"},
+        {"kind":"facility","objectId":4,"name":"From"},
+        {"kind":"target","objectId":2,"name":"To"},
+        {"kind":"sensor","objectId":1,"name":"Excluded child"}
+    ]});
+    let mut view = View::default();
+    Catalog::read(&rows).unwrap().install(&mut view);
+    assert!(view.choose_object(5));
+    assert_eq!(view.space.groups.get(&5).unwrap().1, [4, 3, 2]);
+    assert!(!view.names.contains_key(&5));
+    assert_ne!(view.space.aim, Some(5));
+    let html = view.layout();
+    assert!(html.contains("&lt;Chain&gt;") && html.contains("筛选链路节点") && !html.contains("Excluded child"));
+    for invalid in [0, 5, 999] {
+        rows["objects"][0]["definition"]["connections"][0]["toId"] = json!(invalid);
+        rows["objects"][0]["definition"]["endId"] = json!(invalid);
+        assert!(Catalog::read(&rows).is_none());
+    }
+}
+
+#[test]
 fn constellation_filters_only_physical_rows_and_keeps_the_camera_on_a_member() {
     use crate::panel::workspace::Catalog;
     let mut rows = json!({"objects":[

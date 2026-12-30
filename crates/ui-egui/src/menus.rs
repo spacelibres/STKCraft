@@ -55,6 +55,8 @@ pub fn navigation_commands(language: crate::Language) -> Vec<(String, String, St
     ];
     for (id, label) in [
         ("ui.timeline.views", "Views"),
+        ("ui.timeline.chain_save", "Save chain"),
+        ("ui.timeline.chain_run", "Compute chain"),
         ("ui.timeline.save", "Save view"),
         ("ui.timeline.delete", "Delete view"),
         ("ui.timeline.replay", "Recompute view"),
@@ -173,7 +175,7 @@ pub fn focus_path(id: &str, scenario: Option<&stkcraft_scenario::Scenario>) -> V
                 ObjectRef::Facility(s) => Some(stkcraft_scenario::body_slug(s.body).to_string()),
                 ObjectRef::Target(s) => Some(stkcraft_scenario::body_slug(s.body).to_string()),
                 ObjectRef::Sensor(s) => Some(s.parent.clone()),
-                ObjectRef::Constellation(_) => None,
+                ObjectRef::Constellation(_) | ObjectRef::Chain(_) => None,
             });
             path.push((id.clone(), id));
         }

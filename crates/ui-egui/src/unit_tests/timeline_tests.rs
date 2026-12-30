@@ -1294,6 +1294,37 @@ fn timeline_palette_opens_the_editor_instead_of_submitting_empty_parameters() {
 }
 
 #[test]
+fn chain_editor_submits_the_saved_graph_and_reuses_the_actual_timeline() {
+    let (mut app, ctx) = fixture();
+    assert!(!app.open_chain("missing"));
+    let create = {
+        let mut e = app.engine.lock().unwrap();
+        let s = e.require_scenario().unwrap();
+        let id = |n| s.object(n).unwrap().id();
+        let (a, b, c) = (id("Goldstone"), id("ISS (ZARYA)"), id("Madrid"));
+        let create = json!({"name":"Relay","definition":{"startId":a,"endId":c,"connections":[
+            {"fromId":a,"toId":b,"filters":{"los":true}},
+            {"fromId":b,"toId":c,"filters":{"los":true}}]}});
+        e.execute("object.create.chain", &create).unwrap();
+        create
+    };
+    assert!(app.open_chain("Relay"));
+    assert!(!app.open_chain("missing"));
+    crate::tests::finish_panel_analysis(&mut app);
+    assert_eq!(app.selected.as_deref(), Some("Relay"), "{}", app.timeline.view_status);
+    assert!(app.windows.timeline && app.windows.inspector);
+    assert!(app.windows.expanded && frame(&mut app, &ctx, vec![]).has("Chain · Relay"));
+    let props = panel(&mut app, &ctx, StkApp::draw_properties, vec![]);
+    assert!(props.has("Goldstone") && props.has("Madrid"));
+    app.timeline.view_name = "Rebuilt".into();
+    app.run_command("ui.timeline.chain_save");
+    let mut e = app.engine.lock().unwrap();
+    let copy = e.execute("object.info", &json!({"name":"Rebuilt"})).unwrap();
+    assert_eq!(copy["definition"], create["definition"]);
+    assert!(e.require_scenario().unwrap().timeline_views().is_empty());
+}
+
+#[test]
 fn timeline_named_views_replay_atomically_and_do_not_reuse_a_stale_selection() {
     let (mut app, ctx) = fixture();
     app.run_command("ui.timeline.stations");

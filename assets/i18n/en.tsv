@@ -3,6 +3,11 @@
 # Columns: context<TAB>English source<TAB>English (identity). Context is empty for ordinary labels.
 # Keep command IDs, keywords, product names and user data untranslated.
 	Play	Play
+	Chain	Chain
+	Chains	Chains
+	Save chain	Save chain
+	Update chain	Update chain
+	Compute chain	Compute chain
 	Constellation	Constellation
 	Constellations	Constellations
 	Members	Members

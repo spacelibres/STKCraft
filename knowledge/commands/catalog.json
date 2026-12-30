@@ -794,6 +794,327 @@
     }
   },
   {
+    "id": "object.create.chain",
+    "label": "Create Chain",
+    "namespace": "object",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Chain"
+    ],
+    "requiredParams": [
+      "name",
+      "definition"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Store or replace all directed connections and both physical endpoints atomically.",
+      "properties": {
+        "definition": {
+          "additionalProperties": false,
+          "description": "Start and end object IDs with one to eight directed line-of-sight connections. All links must lie on complete, acyclic paths.",
+          "properties": {
+            "connections": {
+              "description": "Every directed connection must belong to a complete path. No loops or duplicate pairs.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "filters": {
+                    "additionalProperties": false,
+                    "description": "Geometric chain access always requires los=true. Other filters apply only to this link.",
+                    "properties": {
+                      "coneHalfAngleDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "los": {
+                        "type": "boolean"
+                      },
+                      "maxRangeRateKmS": {
+                        "description": "Inclusive signed upper bound in km/s. Negative is approaching.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minElevationDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minRangeRateKmS": {
+                        "description": "Inclusive signed lower bound in km/s. Positive is receding.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "rangeKm": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "rectHalfAnglesDeg": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "tracking": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "fromId": {
+                    "format": "uint32",
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "toId": {
+                    "format": "uint32",
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "fromId",
+                  "toId",
+                  "filters"
+                ],
+                "type": "object"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            "endId": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "startId": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "startId",
+            "endId",
+            "connections"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "description": "Unique scenario object name for the new or existing chain.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "definition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "chain.set",
+    "label": "Set Chain Connections",
+    "namespace": "chain",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Chain"
+    ],
+    "requiredParams": [
+      "name",
+      "definition"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Store or replace all directed connections and both physical endpoints atomically.",
+      "properties": {
+        "definition": {
+          "additionalProperties": false,
+          "description": "Start and end object IDs with one to eight directed line-of-sight connections. All links must lie on complete, acyclic paths.",
+          "properties": {
+            "connections": {
+              "description": "Every directed connection must belong to a complete path. No loops or duplicate pairs.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "filters": {
+                    "additionalProperties": false,
+                    "description": "Geometric chain access always requires los=true. Other filters apply only to this link.",
+                    "properties": {
+                      "coneHalfAngleDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "los": {
+                        "type": "boolean"
+                      },
+                      "maxRangeRateKmS": {
+                        "description": "Inclusive signed upper bound in km/s. Negative is approaching.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minElevationDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minRangeRateKmS": {
+                        "description": "Inclusive signed lower bound in km/s. Positive is receding.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "rangeKm": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "rectHalfAnglesDeg": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "tracking": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "fromId": {
+                    "format": "uint32",
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "toId": {
+                    "format": "uint32",
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "fromId",
+                  "toId",
+                  "filters"
+                ],
+                "type": "object"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            "endId": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "startId": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "startId",
+            "endId",
+            "connections"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "description": "Unique scenario object name for the new or existing chain.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "definition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "chain.access",
+    "label": "Compute Chain Access",
+    "namespace": "chain",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Chain"
+    ],
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Solve all complete paths without writing tracks or results into the project.",
+      "properties": {
+        "includeTransitions": {
+          "description": "Include event evidence for the underlying directed connections.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name of a stored chain in the active scenario.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "object.create.constellation",
     "label": "Create Constellation",
     "namespace": "object",
@@ -1016,7 +1337,8 @@
       "Facility",
       "Target",
       "Sensor",
-      "Constellation"
+      "Constellation",
+      "Chain"
     ],
     "requiredParams": [
       "name",
@@ -1053,7 +1375,8 @@
       "Facility",
       "Target",
       "Sensor",
-      "Constellation"
+      "Constellation",
+      "Chain"
     ],
     "requiredParams": [
       "name"
@@ -1084,7 +1407,8 @@
       "Facility",
       "Target",
       "Sensor",
-      "Constellation"
+      "Constellation",
+      "Chain"
     ],
     "requiredParams": [
       "name"
@@ -1538,7 +1862,8 @@
       "Facility",
       "Target",
       "Sensor",
-      "Constellation"
+      "Constellation",
+      "Chain"
     ],
     "requiredParams": [
       "name"

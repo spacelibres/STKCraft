@@ -179,11 +179,18 @@ pub fn default_objects() -> Vec<ObjectDefinition> {
                 FormulaRef::new("access.interval.accumulate", "simultaneous distinct members"),
             ])
             .with_docs([docs("架构", "docs/architecture.md"), docs("公式库", "docs/mathlib.md")]),
-        ObjectDefinition::new("Chain", "Chain", ObjectStatus::Planned)
+        ObjectDefinition::new("Chain", "Chain", ObjectStatus::Available)
             .with_parents(["Scenario"])
-            .with_properties([Property::new("nodes", "array", "Ordered chain nodes").required(), Property::new("chainType", "enum", "Chain type")])
-            .with_formulas([FormulaRef::new("access.visibility.lineOfSight", "access")])
-            .with_docs([docs("路线图", "docs/roadmap.md")]),
+            .with_properties([
+                Property::new("name","string","Unique chain name").required(),
+                Property::new("definition","object","Physical startId, endId and 1–8 directed connections. Each link requires filters.los=true. No cycles or unused links.").required()
+            ])
+            .with_formulas([
+                FormulaRef::new("access.visibility.lineOfSight","connection visibility"),
+                FormulaRef::new("access.event.bracket","detected connection events"),
+                FormulaRef::new("access.interval.accumulate","simultaneous legs within a strand and union across strands"),
+            ])
+            .with_docs([docs("架构", "docs/architecture.md"),docs("公式库","docs/mathlib.md")]),
         ObjectDefinition::new("Access", "Access", ObjectStatus::Available)
             .with_properties([
                 Property::new("from", "string", "Source object name").required(),

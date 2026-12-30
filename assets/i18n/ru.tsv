@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Russian translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Воспроизвести
+	Chain	Цепочка
+	Chains	Цепочки
+	Save chain	Сохранить цепочку
+	Update chain	Обновить цепочку
+	Compute chain	Рассчитать цепочку
 	Constellation	Группировка
 	Constellations	Группировки
 	Members	Участники

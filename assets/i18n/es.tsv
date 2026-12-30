@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Spanish translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	Reproducir
+	Chain	Cadena
+	Chains	Cadenas
+	Save chain	Guardar cadena
+	Update chain	Actualizar cadena
+	Compute chain	Calcular cadena
 	Constellation	Constelación
 	Constellations	Constelaciones
 	Members	Miembros

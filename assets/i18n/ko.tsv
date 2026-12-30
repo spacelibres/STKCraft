@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Korean translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	재생
+	Chain	체인
+	Chains	체인 목록
+	Save chain	체인 저장
+	Update chain	체인 업데이트
+	Compute chain	체인 계산
 	Constellation	위성군
 	Constellations	위성군 목록
 	Members	구성원

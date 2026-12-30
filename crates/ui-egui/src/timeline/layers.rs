@@ -13,6 +13,8 @@ pub(super) struct Layer {
 
 #[derive(Default)]
 pub(super) struct Layers {
+    /// Complete paths are derived from all pins, including hidden connections.
+    pub chain: Option<(String, stkcraft_engine::intervals::Series)>,
     pub comparison: Option<Arc<Comparison>>,
     pub pair: Option<Arc<difference::Pair>>,
     pub schedule: schedule::Editor,
@@ -187,6 +189,7 @@ impl Layers {
             self.solo = false;
         }
         if changed && matches!(action, "pin" | "remove") {
+            self.chain = None;
             self.comparison = None;
             self.pair = None;
             self.schedule = Default::default();

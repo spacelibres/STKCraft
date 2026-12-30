@@ -345,6 +345,28 @@ fn analyze(engine: &Engine, rows: &[Track<'_>], query: Option<(u32, usize)>) -> 
     result
 }
 
+/// Shared timeline and chain representation. Exact TAI offsets remain decimal strings.
+pub fn series_json(s: &Series) -> Value {
+    let windows: Vec<_> = s
+        .windows
+        .iter()
+        .zip(&s.spans)
+        .enumerate()
+        .map(|(i, (&(a, b), span))| {
+            json!({
+                "number":i+1,"startMinutes":a,"endMinutes":b,"durationSeconds":span.duration_ns as f64/1e9,
+                "startOffsetNs":span.start_ns.to_string(),"endOffsetNs":span.end_ns.to_string(),"durationNs":span.duration_ns.to_string()
+            })
+        })
+        .collect();
+    let value = json!({"count":s.windows.len(),"totalSeconds":s.total_seconds,"totalNs":s.total_ns.to_string(),"longestNumber":s.longest.map(|v|v+1),"windows":windows});
+    function_result(
+        "engine::intervals::series_json",
+        || json!({"input":{"windows":s.windows.len(),"time_scale":"TAI","unit":"ns"},"output":{"count":value.get("count"),"total_ns":s.total_ns.to_string()}}),
+    );
+    value
+}
+
 impl Comparison {
     pub fn series(&self, op: Operation) -> &Series {
         let series = match op {
@@ -360,21 +382,7 @@ impl Comparison {
     }
 
     pub fn as_json(&self) -> Value {
-        let encode = |s: &Series| {
-            let windows: Vec<_> = s
-                .windows
-                .iter()
-                .zip(&s.spans)
-                .enumerate()
-                .map(|(i, (&(a, b), span))| {
-                    json!({
-                        "number":i+1,"startMinutes":a,"endMinutes":b,"durationSeconds":span.duration_ns as f64/1e9,
-                        "startOffsetNs":span.start_ns.to_string(),"endOffsetNs":span.end_ns.to_string(),"durationNs":span.duration_ns.to_string()
-                    })
-                })
-                .collect();
-            json!({"count":s.windows.len(),"totalSeconds":s.total_seconds,"totalNs":s.total_ns.to_string(),"longestNumber":s.longest.map(|v|v+1),"windows":windows})
-        };
+        let encode = series_json;
         let sources: Vec<_> =
             self.sources.iter().map(|(a, b, s, ns)| json!({"fromId":a,"toId":b,"contextSha256":s,"totalNs":ns.to_string()})).collect();
         let table = &self.table;

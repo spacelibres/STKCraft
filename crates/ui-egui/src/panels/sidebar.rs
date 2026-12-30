@@ -55,9 +55,12 @@ impl StkApp {
         }
         ui.separator();
         if let Some(expected) = instance.as_ref() {
-            let mut groups = rows.iter().filter(|r| r.body.is_none()).peekable();
-            if groups.peek().is_some() {
-                ui.strong(self.language.t("Constellations"));
+            for (kind, label) in [(ObjectKind::Constellation, "Constellations"), (ObjectKind::Chain, "Chains")] {
+                let mut groups = rows.iter().filter(|r| r.kind == kind).peekable();
+                if groups.peek().is_none() {
+                    continue;
+                }
+                ui.strong(self.language.t(label));
                 for row in groups {
                     ui.push_id(row.object_id, |ui| self.draw_mission_tree_row(ui, row, expected));
                 }
@@ -353,7 +356,7 @@ impl StkApp {
                         }
                     }
                 }
-                ObjectRef::Satellite(_) | ObjectRef::Constellation(_) => {}
+                ObjectRef::Satellite(_) | ObjectRef::Constellation(_) | ObjectRef::Chain(_) => {}
             }
         }
         let ground_body = match object {
@@ -387,9 +390,22 @@ impl StkApp {
             ui.add_space(4.);
         }
         match object {
+            ObjectRef::Chain(chain) => {
+                let endpoint = |id| scenario.object_by_id(id).map_or("—", |o| o.name());
+                for (i, link) in chain.definition.connections.iter().enumerate() {
+                    let title = format!("{:02}  {} → {}", i + 1, endpoint(link.from_id), endpoint(link.to_id));
+                    ui.add(egui::Label::new(&title).truncate()).on_hover_text(title);
+                }
+                if icons::button(ui, Icon::Link, 18., lang.t("Compute chain")).clicked() {
+                    let name = chain.name.clone();
+                    drop(engine);
+                    self.open_chain(&name);
+                }
+            }
             ObjectRef::Constellation(group) => {
                 let members = group.member_ids.iter().copied().collect::<std::collections::HashSet<_>>();
-                let choices = scenario.objects().into_iter().filter(|o| !matches!(o, ObjectRef::Constellation(_))).collect::<Vec<_>>();
+                let choices =
+                    scenario.objects().into_iter().filter(|o| !matches!(o, ObjectRef::Constellation(_) | ObjectRef::Chain(_))).collect::<Vec<_>>();
                 ui.label(format!("{}  {} / {}", lang.t("Members"), members.len(), choices.len()));
                 egui::ScrollArea::vertical().id_salt(("members", group.object_id)).max_height(320.).show_rows(ui, 24., choices.len(), |ui, range| {
                     for item in choices.get(range).unwrap_or_default() {
@@ -652,7 +668,7 @@ impl StkApp {
                 ObjectKind::Facility => scenario.facilities.iter().map(|object| (object.name.clone(), object.color)).collect(),
                 ObjectKind::Target => scenario.targets.iter().map(|object| (object.name.clone(), object.color)).collect(),
                 ObjectKind::Sensor => scenario.sensors.iter().map(|object| (object.name.clone(), object.color)).collect(),
-                ObjectKind::Constellation => continue,
+                ObjectKind::Constellation | ObjectKind::Chain => continue,
             };
             if names.is_empty() {
                 continue;

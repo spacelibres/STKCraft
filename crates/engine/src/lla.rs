@@ -133,7 +133,9 @@ impl Engine {
                     id.origin = stkcraft_scenario::StateOrigin::BodyFixed(id.parent_body);
                     (id, GeodeticMethod::Stored, lat, lon, h, lat.abs() < 90.)
                 }
-                ObjectRef::Sensor(_) | ObjectRef::Constellation(_) => return Err(EngineError::Scenario(ScenarioError::NoState(name.to_string()))),
+                ObjectRef::Sensor(_) | ObjectRef::Constellation(_) | ObjectRef::Chain(_) => {
+                    return Err(EngineError::Scenario(ScenarioError::NoState(name.to_string())));
+                }
                 ObjectRef::Satellite(satellite) => {
                     if satellite.body != BodyId::Earth {
                         return Err(invalid_params("geodetic subpoint is available only for Earth-owned satellites"));

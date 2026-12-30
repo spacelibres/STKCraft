@@ -211,6 +211,7 @@ struct Inputs {
     revision: Option<SceneRevision>,
     published_policy: bool,
     timeline: Option<stkcraft_scenario::timeline::TimelineView>,
+    chain: Option<stkcraft_scenario::Chain>,
     destination: Option<FileStamp>,
     progress: Arc<Progress>,
 }
@@ -221,10 +222,11 @@ impl Inputs {
         let current = session
             && self.published_policy == matches!(engine.gm_policy, GmSnapshotPolicy::Published(_))
             && engine.scene_revision() == self.revision
-            && self.timeline.as_ref().is_none_or(|view| engine.scenario.as_ref().is_some_and(|s| s.timeline_views().contains(view)));
+            && self.timeline.as_ref().is_none_or(|view| engine.scenario.as_ref().is_some_and(|s| s.timeline_views().contains(view)))
+            && self.chain.as_ref().is_none_or(|chain|matches!(engine.scenario.as_ref().and_then(|s|s.object(&chain.name)),Some(stkcraft_scenario::ObjectRef::Chain(live)) if live==chain));
         stkcraft_trace::function_result("engine::analysis::Inputs::matches", || {
             json!({
-                "input":{"same_session":session,"revision":self.revision.as_ref().map(|r|r.revision),"live_revision":engine.scenario_revision,"timeline":self.timeline.is_some()},
+                "input":{"same_session":session,"revision":self.revision.as_ref().map(|r|r.revision),"live_revision":engine.scenario_revision,"timeline":self.timeline.is_some(),"chain_id":self.chain.as_ref().map(|c|c.object_id)},
                 "output":{"current":current}
             })
         });
@@ -274,6 +276,14 @@ impl Engine {
                 revision: self.scene_revision(),
                 progress: Arc::default(),
                 published_policy: matches!(self.gm_policy, GmSnapshotPolicy::Published(_)),
+                chain: if id == "chain.access" {
+                    match params.get("name").and_then(Value::as_str).and_then(|n| self.scenario.as_ref()?.object(n)) {
+                        Some(stkcraft_scenario::ObjectRef::Chain(c)) => Some(c.clone()),
+                        _ => return Err(invalid_params("expected chain")),
+                    }
+                } else {
+                    None
+                },
                 timeline: if id == "timeline.compute" {
                     self.scenario
                         .as_ref()
@@ -369,8 +379,10 @@ impl AnalysisJob {
     /// Limit background execution to handlers that never mutate session data
     /// and whose only external effects pass through the staging writer.
     pub fn supports(id: &str) -> bool {
-        let supported =
-            matches!(id, "propagate.track" | "access.compute" | "timeline.compute" | "report.preview" | "report.generate" | "report.chart");
+        let supported = matches!(
+            id,
+            "propagate.track" | "access.compute" | "timeline.compute" | "chain.access" | "report.preview" | "report.generate" | "report.chart"
+        );
         stkcraft_trace::function_result("engine::AnalysisJob::supports", || {
             json!({
                 "input":{"command":supported.then_some(id)},"output":{"supported":supported}

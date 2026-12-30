@@ -323,15 +323,8 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
         }
     }
     for object in scenario.objects() {
-        if let ObjectRef::Constellation(group) = object {
-            rows.push(TreeRow {
-                object_id: group.object_id,
-                name: group.name.clone(),
-                kind: ObjectKind::Constellation,
-                depth: 0,
-                propagator: None,
-                body: None,
-            });
+        if matches!(object, ObjectRef::Constellation(_) | ObjectRef::Chain(_)) {
+            rows.push(TreeRow { object_id: object.id(), name: object.name().into(), kind: object.kind(), depth: 0, propagator: None, body: None });
         }
     }
     stkcraft_trace::function_result("ui::object_tree", || {
@@ -368,6 +361,7 @@ fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Facility => language.t("Facilities"),
         ObjectKind::Target => language.t("Targets"),
         ObjectKind::Sensor => language.t("Sensors"),
+        ObjectKind::Chain => language.t("Chains"),
         ObjectKind::Constellation => language.t("Constellations"),
     }
 }
@@ -389,6 +383,7 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Facility => language.t("Facility"),
         ObjectKind::Target => language.t("Target"),
         ObjectKind::Sensor => language.t("Sensor"),
+        ObjectKind::Chain => language.t("Chain"),
         ObjectKind::Constellation => language.t("Constellation"),
     }
 }
@@ -551,6 +546,7 @@ fn kind_color(kind: ObjectKind) -> Color32 {
         ObjectKind::Facility => t.tracks[0],
         ObjectKind::Target => t.tracks[1],
         ObjectKind::Sensor => t.tracks[3],
+        ObjectKind::Chain => t.tracks[3],
         ObjectKind::Constellation => t.tracks[2],
     };
     stkcraft_trace::function_result("ui::kind_color", || json!({"input":{"kind":format!("{kind:?}")},"output":{"rgba":color.to_array()}}));

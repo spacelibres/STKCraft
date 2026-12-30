@@ -329,6 +329,7 @@ pub fn kind_icon(kind: stkcraft_scenario::ObjectKind) -> Icon {
         stkcraft_scenario::ObjectKind::Facility => Icon::Facility,
         stkcraft_scenario::ObjectKind::Target => Icon::Target,
         stkcraft_scenario::ObjectKind::Sensor => Icon::Sensor,
+        stkcraft_scenario::ObjectKind::Chain => Icon::Link,
         stkcraft_scenario::ObjectKind::Constellation => Icon::Stack,
     }
 }

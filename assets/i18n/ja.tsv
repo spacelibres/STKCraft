@@ -2,6 +2,11 @@
 # Columns: context<TAB>English source<TAB>Japanese translation. Missing rows fall back to English.
 # Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
 	Play	再生
+	Chain	チェーン
+	Chains	チェーン一覧
+	Save chain	チェーンを保存
+	Update chain	チェーンを更新
+	Compute chain	チェーンを計算
 	Constellation	コンステレーション
 	Constellations	コンステレーション一覧
 	Members	メンバー

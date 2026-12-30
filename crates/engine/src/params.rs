@@ -120,6 +120,31 @@ pub fn validate_params(namespace: &str, spec: Option<ParamSpec>, params: &Value)
 #[serde(deny_unknown_fields)]
 pub struct NoParams {}
 
+/// Store or replace all directed connections and both physical endpoints atomically.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChainEdit {
+    /// Unique scenario object name for the new or existing chain.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+    /// Start and end object IDs with one to eight directed line-of-sight connections. All links must lie on complete, acyclic paths.
+    #[schemars(with = "stkcraft_scenario::chain::ChainDefinition", required)]
+    definition: Option<IgnoredAny>,
+}
+
+/// Solve all complete paths without writing tracks or results into the project.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ChainAccess {
+    /// Name of a stored chain in the active scenario.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+    /// Include event evidence for the underlying directed connections.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_transitions: Option<IgnoredAny>,
+}
+
 /// Replace the whole ordered membership. Empty lists are allowed. Child sensors require explicit IDs.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
