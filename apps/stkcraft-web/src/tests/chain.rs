@@ -160,3 +160,71 @@ fn web_links_and_desktop_frames_agree_on_original_and_sampled_edges() {
     assert!(!v.chain_action("chain-mode", Some("other"), None));
     println!("compared {comparisons} browser and desktop frames");
 }
+
+#[test]
+fn lighting_playback_follows_one_clock_without_changing_access_evidence() {
+    let (mut v, chain, mut e) = relay();
+    let id = u64::from(e.require_scenario().unwrap().object("ISS (ZARYA)").unwrap().id());
+    assert!(v.choose_object(id));
+    assert!(v.lighting_request(true).is_none());
+    v.lighting_supported = true;
+    let mut req = Request {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: 2,
+        expected: chain.expected.clone(),
+        method: "report.preview".into(),
+        params: v.lighting_request(true).unwrap(),
+    };
+    let report = e.execute(&req.method, &req.params).unwrap();
+    let views = std::mem::take(&mut v.views);
+    v.publish(&req, report.clone(), None, false).unwrap();
+    assert!(v.model.is_none() && v.space.windows.timeline);
+    assert!(!v.header().contains("id=\"view\""));
+    let html = v.layout();
+    assert_eq!(html.matches("row lighting").count(), 3);
+    assert_eq!(html.matches("data-cmd=\"light-clip\"").count(), report["count"].as_u64().unwrap() as usize);
+    let at = v.light_display().unwrap().play.clips[0].center();
+    v.playing = true;
+    assert!(v.light_seek(0) && !v.playing);
+    assert_eq!(v.moment().unwrap().minutes, at);
+    assert_eq!(v.space.selected, Some(id));
+    assert!(v.space.frame.is_none());
+    let clock = v.light.as_mut().unwrap().solo.as_mut().unwrap();
+    clock.seek(at, 3);
+    assert!(clock.left <= at && at <= clock.left + clock.span());
+    let display = v.light_display().unwrap();
+    assert!(display.phase_label(at).unwrap().contains('≈'));
+    assert!(display.phase_label(-1e8).is_none());
+    v.close_lighting();
+    assert!(v.light_display().is_none());
+    assert_eq!(v.moment().unwrap().minutes, at);
+    v.publish(&req, report.clone(), None, false).unwrap();
+    v.views = views;
+    let access = e.execute("chain.access", &chain.params).unwrap();
+    v.publish(&chain, access, None, false).unwrap();
+    assert!(v.light_display().unwrap().solo.is_none());
+    assert_eq!(v.model.as_ref().unwrap().cursor, at);
+    let file = v.download_name().unwrap();
+    let previous = v.bytes.clone();
+    assert!(v.choose_object(id));
+    v.publish(&req, report.clone(), None, false).unwrap();
+    let original = v.light_display().unwrap().play.digest.clone();
+    assert!(v.light_seek(0) && !v.light_seek(usize::MAX));
+    assert_eq!(v.download_name().unwrap(), file);
+    assert_eq!(v.bytes, previous);
+    assert_eq!(v.moment().unwrap().minutes, at);
+    let mut wrong = report.clone();
+    wrong["stateContext"]["loadedKernelSetSha256"] = json!("0".repeat(64));
+    assert!(v.publish(&req, wrong, None, false).is_err());
+    req.expected.scenario_revision += 1;
+    assert!(v.publish(&req, report.clone(), None, false).is_err());
+    req.expected = chain.expected;
+    assert!(v.choose_object(u64::from(e.require_scenario().unwrap().object("West").unwrap().id())));
+    assert!(v.lighting_request(true).is_none());
+    assert!(v.publish(&req, report, None, false).is_err());
+    assert_eq!(v.light_display().unwrap().play.digest, original);
+    v.snapshot.as_mut().unwrap().revision += 1;
+    assert!(v.light_display().is_none() && !v.light_seek(0));
+    v.clear();
+    assert!(v.light.is_none());
+}

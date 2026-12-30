@@ -52,7 +52,7 @@ pub(super) fn sync(advance: bool) {
             return None;
         }
         let target = if advance {
-            let m = v.model.as_ref()?;
+            let m = v.model.as_ref().map(|m| m.clock()).or_else(|| v.light_display()?.solo)?;
             v.at_cursor(Some((m.cursor + m.span() / 600.).min(m.stop)))?
         } else {
             base.clone()
@@ -75,7 +75,8 @@ pub(super) fn sync(advance: bool) {
                     return false;
                 }
                 if !success {
-                    v.playing = false;
+                    v.close_lighting();
+                    v.space.frame = None;
                     v.failed = true;
                     v.status = "三维状态读取失败，请刷新工程会话。".into();
                     return true;

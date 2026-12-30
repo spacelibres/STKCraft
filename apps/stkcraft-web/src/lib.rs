@@ -15,7 +15,7 @@ mod timeline;
 pub fn start() {
     let mounted = browser::install();
     if mounted {
-        browser::begin(true, false, None);
+        browser::begin(true, false, None, None);
     }
     stkcraft_trace::function_result("web::start", || serde_json::json!({"input":{"target":"browser"},"output":{"started":mounted},"error":!mounted}));
 }

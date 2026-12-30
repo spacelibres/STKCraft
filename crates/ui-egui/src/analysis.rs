@@ -290,6 +290,8 @@ impl LlaPreview {
 /// Every completed run has its own shared event buffer, including zero
 /// windows. A weak identity detects track switches without retaining events.
 pub(crate) struct ReportDraft {
+    pub lighting: Option<Arc<stkcraft_engine::LightingPlayback>>,
+    pub lighting_analytic: bool,
     pub access: Option<Arc<AccessPreview>>,
     pub sample_s: f64,
     pub orbit: Option<Arc<Vec<stkcraft_engine::OrbitSample>>>,
@@ -313,6 +315,7 @@ impl ReportDraft {
     pub(crate) fn matches(&self, app: &StkApp, engine: &Engine) -> bool {
         let pair = matches!(self.kind.as_str(), "access" | "aer");
         let current = self.kind == app.report_kind
+            && (self.kind != "lighting" || self.lighting_analytic == app.lighting_analytic)
             && self.format == app.report_format
             && self.linked == (pair && app.report_use_access)
             && (self.kind != "aer" || (self.sample_s == app.report_sample_s && self.aer_mode == app.aer_mode))
@@ -328,7 +331,7 @@ impl ReportDraft {
             };
         stkcraft_trace::function_result(
             "ui::ReportDraft::matches",
-            || json!({"input":{"linked":self.linked,"csv":self.format=="csv","orbit":self.kind=="orbit","lla":self.kind=="lla","sample_s":self.sample_s,"aer_mode":format!("{:?}",self.aer_mode),"chart_velocity":self.chart_velocity,"kernel_generation":engine.kernel_generation()},"output":{"current":current}}),
+            || json!({"input":{"linked":self.linked,"lighting": self.kind=="lighting","analytic":self.lighting_analytic,"csv":self.format=="csv","orbit":self.kind=="orbit","lla":self.kind=="lla","sample_s":self.sample_s,"aer_mode":format!("{:?}",self.aer_mode),"chart_velocity":self.chart_velocity,"kernel_generation":engine.kernel_generation()},"output":{"current":current}}),
         );
         current
     }

@@ -145,3 +145,47 @@ fn satellite_lighting_pinned_tangent_crossings_and_source_binding() {
     p["sunSource"] = json!("analyticPreview");
     assert!(matches!(e.execute("report.preview", &p), Err(EngineError::StaleAnalysis)));
 }
+
+#[test]
+fn satellite_lighting_playback_verifies_evidence_and_half_open_cursor() {
+    use stkcraft_report::lighting::Playback;
+    let mut engine = project();
+    let scene = engine.require_scenario().unwrap();
+    let id = scene.object("Vanguard").unwrap().id();
+    let bounds = [scene.epoch, scene.start, scene.stop];
+    let request = Playback::request("Vanguard", true, "csv");
+    let data = engine.execute("report.preview", &request).unwrap();
+    let read = |data: &Value| Playback::checked(data, &request, id, bounds);
+    let play = read(&data).unwrap();
+    assert_eq!(play.clips.len(), data["count"].as_u64().unwrap() as usize);
+    for (index, clip) in play.clips.iter().enumerate() {
+        assert_eq!(play.active(clip.center()), Some(index));
+        assert_eq!(play.active(clip.start_ns as f64 / 60e9), Some(index));
+        assert_eq!(play.active(clip.stop_ns as f64 / 60e9), (index + 1 < play.clips.len()).then_some(index + 1));
+    }
+    assert!(play.active(f64::NAN).is_none());
+    assert!(Playback::checked(&data, &request, id + 1, bounds).is_none());
+    let mut stale = bounds;
+    stale[2] = bounds[0];
+    assert!(Playback::checked(&data, &request, id, stale).is_none());
+    assert!(Playback::checked(&data, &Playback::request("Vanguard", false, "csv"), id, bounds).is_none());
+    for path in [
+        "/stateContext/lighting/sunSource",
+        "/stateContext/lighting/contextSha256",
+        "/stateContext/lighting/scenarioEpochTai",
+        "/stateContext/sources/0/objectId",
+        "/stateContext/startTai",
+        "/intervals/0/startOffsetNs",
+        "/intervals/1/stopBoundary/lowerOffsetNs",
+        "/intervals/1/state",
+        "/sections/penumbra/indices",
+        "/count",
+        "/rows/0/0",
+        "/target",
+        "/kind",
+    ] {
+        let mut bad = data.clone();
+        *bad.pointer_mut(path).unwrap() = Value::Null;
+        assert!(read(&bad).is_none(), "{path}");
+    }
+}

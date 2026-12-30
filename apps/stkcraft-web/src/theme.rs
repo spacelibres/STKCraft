@@ -98,6 +98,13 @@ button svg{display:block;width:18px;height:18px;pointer-events:none}
 .color4{--track:#c9d0d8}.color5{--track:#afbfce}.color6{--track:#f1f5f9}.color7{--track:#66b1ff}
 .row.chosen{background:#192e43;box-shadow:inset 3px 0 var(--track)}
 .row .head{gap:3px}
+.board .lighting{min-height:32px}
+.board .lighting .head{gap:9px}
+.board .lighting .head span{font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .lighting .head b{flex:none}
+.board .lighting .lane{overflow:hidden}
+.board .lighting .light-clip{top:7px;bottom:7px;min-width:3px;opacity:.78}
+.board .lighting .light-clip[aria-current=true],.board .lighting .light-clip:hover{opacity:1;box-shadow:inset 0 0 0 1px var(--ink),0 0 0 1px currentColor}
 .track{flex:1;min-width:0;gap:8px;color:white;font-size:14px!important;text-align:left;padding-left:0!important}
 .track span,.preview .head span,.subhead h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row b{color:var(--track);font: bold 12px Consolas,monospace}
@@ -503,5 +510,26 @@ summary{color:var(--primary);margin-bottom:8px}
 @media(max-width:390px){
  .bar .chain-bar small{font-size:11px;line-height:14px}
  .bar .chain-bar input{width:65px;padding-inline:2px}
+}
+.pin span:has(b){max-width:155px;width:max-content;white-space:nowrap}
+.pin span b{display:block;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-weight:400}
+@media(max-width:520px){
+ .pin span:has(b){max-width:97px}
+}
+.work .tracks-scroll .row.lighting{min-height:32px}
+.work .board .tracks-scroll .lighting .light-clip{top:6px;bottom:6px}
+@media(max-width:820px){
+ .work:not(:has(.nav .controls)){--bar:46px}
+ .work .nav:not(:has(.controls)){height:46px}
+ .work:not(.maximized):not(:has(.nav .controls)) .readout{top:100px}
+ .work .board.light-only .bar{flex-wrap:nowrap;gap:4px}
+ .work .board.light-only .bar :is(.player,.tools){flex:none;width:auto;gap:3px;flex-wrap:nowrap}
+ .work .board.light-only .player small{white-space:nowrap;font-size:11px}
+ .work .board.light-only .tools{margin-left:auto}
+ .work .board .lighting .head{gap:4px}
+ .work .board .lighting .head small{font-size:10px}
+}
+@media(max-width:370px){
+ .work .board.light-only .player small{display:none}
 }
 "#;

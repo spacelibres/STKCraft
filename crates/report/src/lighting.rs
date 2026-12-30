@@ -2,13 +2,12 @@
 //! same sequence. All duration arithmetic is on the original TAI ticks.
 use crate::{MAX_REPORT_ROWS, Report, ReportError};
 use serde_json::{Value, json};
-use stkcraft_access::{
-    BoundaryTiming,
-    lighting::{Lighting, Solution},
-};
+use stkcraft_access::{BoundaryTiming, lighting::Solution};
 use stkcraft_mathlib::formulas::access::{accumulate_interval_ns, bracket_bounds_ns, window_duration_ns};
 use stkcraft_time::Epoch;
 use stkcraft_trace::function_result;
+mod playback;
+pub use playback::{Clip, Lighting, Playback, context_digest};
 
 #[derive(Debug)]
 pub struct LightingTable {

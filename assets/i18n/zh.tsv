@@ -490,6 +490,12 @@
 	Position	位置
 	Velocity	速度
 	LLA position	经纬度与椭球高
+	Satellite lighting	卫星光照
+	Low precision lighting preview	低精度光照预览
+	Close lighting tracks	关闭光照轨
+	Sunlight	日照
+	Penumbra	半影
+	Umbra	本影
 	LLA rates	经纬度与椭球高变化率
 	Velocity heading	地固速度航向与仰角
 	Speed magnitudes	总速率、水平速率与星下点速率

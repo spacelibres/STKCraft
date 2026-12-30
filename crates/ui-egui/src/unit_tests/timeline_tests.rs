@@ -3510,3 +3510,42 @@ fn lla_iss_cio_profile_views_and_report_layout() {
         );
     }
 }
+
+#[test]
+fn lighting_playback_requires_explicit_source_and_invalidates_on_edit() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &json!({})).unwrap();
+    e.execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":210.})).unwrap();
+    let shared = Arc::new(Mutex::new(e));
+    let mut app = StkApp::new(shared.clone());
+    app.language = Language::En;
+    assert!(!app.open_lighting("missing", stkcraft_engine::SunSource::AnalyticPreview));
+    assert!(app.open_lighting("ISS (ZARYA)", stkcraft_engine::SunSource::De440s));
+    crate::tests::finish_panel_analysis(&mut app);
+    assert!(app.report_preview.is_none());
+    assert!(app.windows.inspector && matches!(app.active_tab, RightTab::Report));
+    assert!(app.report_status.contains("Report failed"));
+    app.windows.inspector = false;
+    assert!(app.open_lighting("ISS (ZARYA)", stkcraft_engine::SunSource::AnalyticPreview));
+    crate::tests::finish_panel_analysis(&mut app);
+    let ctx = egui::Context::default();
+    let display = frame(&mut app, &ctx, vec![]);
+    for label in ["Sunlight", "Penumbra", "Umbra"] {
+        assert!(display.has(label), "{label} {}", app.report_status)
+    }
+    let play = app.report_preview.as_ref().unwrap().1.lighting.clone().unwrap();
+    let first = play.clips.iter().find(|c| c.state == stkcraft_engine::LightingPhase::Umbra).unwrap();
+    let y = display.position("Umbra").y;
+    let left = display.track.left() + (display.track.width() * 0.22).clamp(110., 245.) + 8.;
+    let x = left + (display.track.right() - 8. - left) * (first.center() / 210.) as f32;
+    click(&mut app, &ctx, egui::pos2(x, y));
+    assert_eq!(shared.lock().unwrap().minutes, first.center());
+    assert!(app.windows.timeline);
+    app.run_command("ui.timeline.lighting_close");
+    assert!(!frame(&mut app, &ctx, vec![]).has("Umbra"));
+    assert!(app.open_lighting("ISS (ZARYA)", stkcraft_engine::SunSource::AnalyticPreview));
+    crate::tests::finish_panel_analysis(&mut app);
+    shared.lock().unwrap().execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":90.})).unwrap();
+    assert!(!frame(&mut app, &ctx, vec![]).has("Sunlight"));
+    assert!(app.clear_stale_preview());
+}

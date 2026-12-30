@@ -490,6 +490,12 @@
 	Position	Положение
 	Velocity	Скорость
 	LLA position	Широта, долгота и высота над эллипсоидом
+	Satellite lighting	Освещение спутника
+	Low precision lighting preview	Предпросмотр с низкой точностью
+	Close lighting tracks	Закрыть дорожки освещения
+	Sunlight	Свет
+	Penumbra	Полутень
+	Umbra	Тень
 	LLA rates	Скорости изменения широты, долготы и высоты
 	Velocity heading	Азимут и угол места вектора скорости
 	Speed magnitudes	Полная и горизонтальная скорости, скорость подспутниковой точки

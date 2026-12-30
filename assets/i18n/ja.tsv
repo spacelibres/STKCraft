@@ -490,6 +490,12 @@
 	Position	位置
 	Velocity	速度
 	LLA position	緯度・経度・楕円体高
+	Satellite lighting	衛星の日照
+	Low precision lighting preview	低精度の日照プレビュー
+	Close lighting tracks	日照トラックを閉じる
+	Sunlight	日照
+	Penumbra	半影
+	Umbra	本影
 	LLA rates	緯度・経度・高さの変化率
 	Velocity heading	速度の方位角と仰角
 	Speed magnitudes	速さ・水平速度・直下点速度

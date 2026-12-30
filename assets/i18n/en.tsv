@@ -491,6 +491,12 @@
 	Position	Position
 	Velocity	Velocity
 	LLA position	LLA position
+	Satellite lighting	Satellite lighting
+	Low precision lighting preview	Low precision lighting preview
+	Close lighting tracks	Close lighting tracks
+	Sunlight	Sunlight
+	Penumbra	Penumbra
+	Umbra	Umbra
 	LLA rates	LLA rates
 	Velocity heading	Velocity heading
 	Speed magnitudes	Speed magnitudes

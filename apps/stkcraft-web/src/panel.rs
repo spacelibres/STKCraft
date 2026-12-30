@@ -31,6 +31,8 @@ mod duration;
 mod event;
 #[path = "lanes.rs"]
 mod lanes;
+#[path = "lighting.rs"]
+pub(crate) mod lighting;
 #[path = "schedule.rs"]
 mod schedule;
 #[path = "workspace.rs"]
@@ -40,6 +42,8 @@ pub(super) const PLAY: &str = glyph!("play");
 
 #[derive(Default)]
 pub struct View {
+    pub(crate) light: Option<lighting::Display>,
+    pub(crate) lighting_supported: bool,
     // A saved timeline and a Chain can share a name. Only the catalog position
     // chooses the command. Never infer it from names or response fields.
     pub(crate) chains: std::collections::BTreeMap<usize, stkcraft_scenario::chain::Chain>,
@@ -226,6 +230,9 @@ impl View {
         let has_ordinal = data.pointer("/intervalReport/ordinalSelection").is_some();
         let has_grouping = data.pointer("/intervalReport/gapGrouping").is_some();
         let result = (|| {
+            if request.method == "report.preview" {
+                return self.accept_lighting(request, &data).then_some(()).ok_or(Protocol);
+            }
             let view = self.views.get(self.pick).ok_or(Protocol)?;
             let params = &request.params;
             let minimum = (self.minimum > 0).then_some(self.minimum);
@@ -334,8 +341,16 @@ impl View {
                     model.selected = old.selected;
                 }
             }
+            if let Some(solo) = self.light_display().and_then(|d| d.solo) {
+                model.seek(solo.cursor, solo.zoom);
+            }
             let page = model.cursor_row().ok_or(Protocol)?.0;
+            let mut light = self.light.take();
+            if let Some(d) = light.as_mut() {
+                d.solo = None;
+            }
             self.clear();
+            self.light = light;
             self.route = route;
             self.schedule = schedule;
             self.duration.applied = applied;
@@ -409,6 +424,8 @@ impl View {
 
     pub fn clear(&mut self) {
         self.route = None;
+        self.light = None;
+        self.space.paused_minutes = None;
         self.model = None;
         self.space.selected = None;
         self.space.frame = None;
@@ -477,9 +494,14 @@ impl View {
         let refresh = lock;
         let status = escape(&self.status);
         let error = if self.failed { "error" } else { "" };
+        let controls = if self.views.is_empty() {
+            if self.pending.is_some() { action } else { String::new() }
+        } else {
+            format!(r#"<div class="controls"><select aria-label="已保存时间轴与链路" id="view" {lock}>{options}</select>{compare}{action}</div>"#)
+        };
         let output = format!(
             r#"<header><div class="wrap nav">{mark}<strong>STKCraft</strong><span class="crumb" title="{dates}">{name}</span>
-        <div class="orbit"></div><div class="controls"><select aria-label="已保存时间轴与链路" id="view" {lock}>{options}</select>{compare}{action}</div><div class="connection {connected}">{state}</div><button data-cmd="theme" aria-label="切换至{mode}" title="切换至{mode}">{theme}</button>
+        <div class="orbit"></div>{controls}<div class="connection {connected}">{state}</div><button data-cmd="theme" aria-label="切换至{mode}" title="切换至{mode}">{theme}</button>
         <button data-cmd="refresh" {refresh} aria-label="刷新会话" title="刷新会话">{reload}</button></div></header>
         <div role="status" class="wrap notice {error}">{status}</div>"#
         );
@@ -488,6 +510,11 @@ impl View {
     }
 
     pub fn board(&self) -> String {
+        if let Some(clock) = self.light_display().and_then(|d| d.solo) {
+            let out = self.solo_board(clock);
+            function_result("web::View::board", || json!({"input":{"has_model":false,"lighting":true},"output":{"bytes":out.len()}}));
+            return out;
+        }
         let Some(m) = &self.model else {
             let mut out = String::new();
             if let Some(rows) = self.views.get(self.pick).and_then(|v| v["tracks"].as_array()).filter(|a| !a.is_empty() && a.len() <= 8) {
@@ -566,6 +593,7 @@ impl View {
             out.push_str(&format!(r#"<span style="left:{}%">{number}</span>"#, f64::from(k) * 12.5));
         }
         out.push_str("</div></div><div class=\"tracks-scroll\"><div class=\"lanes\">");
+        self.light_rows(&mut out, m.left, width, m.cursor);
         // The dock can initially show only a few rows. Put the requested
         // end-to-end result above its individual connections.
         if let Some(route) = &self.route {

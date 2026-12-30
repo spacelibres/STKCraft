@@ -15,6 +15,7 @@ stkcraft-time.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-access.workspace = true
+stkcraft-modules.workspace = true
 stkcraft-trace.workspace = true
 image.workspace = true
 serde.workspace = true

@@ -490,6 +490,12 @@
 	Position	Position
 	Velocity	Geschwindigkeit
 	LLA position	Breite, Länge und ellipsoidische Höhe
+	Satellite lighting	Satellitenbeleuchtung
+	Low precision lighting preview	Vorschau mit geringer Genauigkeit
+	Close lighting tracks	Lichtspuren schließen
+	Sunlight	Sonnenlicht
+	Penumbra	Halbschatten
+	Umbra	Kernschatten
 	LLA rates	LLA-Änderungsraten
 	Velocity heading	Azimut und Elevation der Geschwindigkeit
 	Speed magnitudes	Gesamt-, Horizontal- und Subpunktgeschwindigkeit

@@ -55,6 +55,7 @@ use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject}
 pub use stkcraft_report::MAX_REPORT_ROWS;
 pub use stkcraft_report::access::Sample as AccessSample;
 pub use stkcraft_report::aer::{PassSummary as AerPassSummary, RateSample as AerRateSample, Sample as AerSample};
+pub use stkcraft_report::lighting::{Lighting as LightingPhase, Playback as LightingPlayback};
 pub use stkcraft_report::orbit::Sample as OrbitSample;
 #[cfg(test)]
 use stkcraft_report::orbit_sample_minutes;

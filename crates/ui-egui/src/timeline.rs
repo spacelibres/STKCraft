@@ -14,6 +14,7 @@ mod duration;
 mod graphics;
 mod intervals;
 mod layers;
+mod lighting;
 mod orientation;
 mod profiles;
 mod range;
@@ -41,6 +42,7 @@ pub(crate) struct TimelineState {
     pub startup_aer: bool,
     pub startup_orbit: bool,
     pub startup_report: bool,
+    pressed_lighting: Option<std::sync::Weak<stkcraft_engine::LightingPlayback>>,
     pressed_lla: Option<(std::sync::Weak<crate::analysis::LlaPreview>, usize)>,
     pressed_orbit: Option<(std::sync::Weak<Vec<stkcraft_engine::OrbitSample>>, bool)>,
     pub expired: bool,
@@ -592,16 +594,24 @@ impl StkApp {
         let aer = draft.filter(|d| d.linked).and_then(|d| d.aer.clone());
         let summary = draft.filter(|d| d.linked).and_then(|d| d.summary.clone());
         let rates = draft.filter(|d| d.linked).and_then(|d| d.rates.clone());
+        let lighting = draft.and_then(|d| d.lighting.clone());
         let lla = draft.and_then(|d| d.lla.clone());
         let orbit = draft.and_then(|d| d.orbit.clone());
-        let profiles = orbit
+        let profiles = lighting
             .as_ref()
-            .map(|rows| profiles::Profile::Orbit(rows, self.orbit_velocity))
+            .map(|p| profiles::Profile::Lighting(p, lang, minutes))
+            .or_else(|| orbit.as_ref().map(|rows| profiles::Profile::Orbit(rows, self.orbit_velocity)))
             .or_else(|| lla.as_ref().and_then(|v| v.plots.get(self.lla_view)).map(profiles::Profile::Lla))
             .or_else(|| aer.as_ref().filter(|rows| !rows.is_empty()).map(|r| profiles::Profile::Aer(r)))
             .or_else(|| rates.as_ref().filter(|rows| !rows.is_empty()).map(|r| profiles::Profile::Rates(r)))
             .or_else(|| summary.as_ref().filter(|rows| !rows.is_empty()).map(|r| profiles::Profile::Summary(r)));
         let orbit_target = self.orbit_target(&engine);
+        let lighting_target = orbit_target.filter(|name| {
+            matches!(
+                engine.scenario.as_ref().and_then(|s| s.object(name)),
+                Some(stkcraft_scenario::ObjectRef::Satellite(s)) if s.body == stkcraft_scenario::BodyId::Earth
+            )
+        });
         let mut state = std::mem::take(&mut self.timeline);
         let run = self.current_access(&engine);
         let stale = state.expired || (run.is_none() && self.access_run.is_some());
@@ -634,6 +644,7 @@ impl StkApp {
             state.pressed_aer = aer.as_ref().map(Arc::downgrade);
             state.pressed_summary = summary.as_ref().map(Arc::downgrade);
             state.pressed_rates = rates.as_ref().map(Arc::downgrade);
+            state.pressed_lighting = lighting.as_ref().map(Arc::downgrade);
             state.pressed_lla = lla.as_ref().map(|s| (Arc::downgrade(s), self.lla_view));
             state.pressed_orbit = orbit.as_ref().map(|s| (Arc::downgrade(s), self.orbit_velocity));
             state.pressed_comparison = state.layers.comparison.as_ref().map(Arc::downgrade);
@@ -647,6 +658,11 @@ impl StkApp {
                 && state.pressed_detail == state.layers.detail
                 && state.pressed_solo == state.layers.solo
                 && state.pressed_duration == state.layers.duration.applied
+                && match (&state.pressed_lighting, &lighting) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a.ptr_eq(&Arc::downgrade(b)),
+                    _ => false,
+                }
                 && match (&state.pressed_lla, &lla) {
                     (None, None) => true,
                     (Some((a, v)), Some(b)) => *v == self.lla_view && a.ptr_eq(&Arc::downgrade(b)),
@@ -869,6 +885,32 @@ impl StkApp {
                         command = Some(id);
                     }
                 }
+            }
+            if let Some(name) = lighting_target {
+                let matched = lighting.as_ref().is_some_and(|p| p.target == name);
+                for (is_preview, icon, id, key) in [
+                    (false, Icon::Sun, "ui.timeline.lighting", "Satellite lighting"),
+                    (true, Icon::Warning, "ui.timeline.lighting_preview", "Low precision lighting preview"),
+                ] {
+                    let active = matched && lighting.as_ref().is_some_and(|p| p.analytic == is_preview);
+                    let label = if active { "Close lighting tracks" } else { key };
+                    let source = if is_preview { "≈ Meeus" } else { "DE440s" };
+                    if tool(ui, icon, &format!("{} · {name} · {source}", lang.t(label)), idle, active).clicked() {
+                        command = Some(if active { "ui.timeline.lighting_close" } else { id });
+                    }
+                }
+            }
+            if let Some(data) = &lighting {
+                if lighting_target != Some(data.target.as_str()) && tool(ui, Icon::Close, lang.t("Close lighting tracks"), idle, false).clicked() {
+                    command = Some("ui.timeline.lighting_close");
+                }
+                let caption = if data.analytic { "≈ Meeus" } else { "DE440s" };
+                ui.label(RichText::new(format!("{} · {caption}", data.target.chars().take(16).collect::<String>())).small()).on_hover_text(format!(
+                    "{} · {}\n{}",
+                    data.target,
+                    lang.t("Unverified"),
+                    data.digest
+                ));
             }
             if let Some(name) = orbit_target
                 && tool(ui, Icon::Planet, &format!("ICRF · {name}"), idle, orbit.is_some()).clicked()
@@ -1115,6 +1157,7 @@ impl StkApp {
             state.pressed_summary = None;
             state.pressed_rates = None;
             state.pressed_lla = None;
+            state.pressed_lighting = None;
             state.pressed_orbit = None;
             state.pressed_comparison = None;
             state.pressed_pair = None;

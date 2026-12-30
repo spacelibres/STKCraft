@@ -490,6 +490,12 @@
 	Position	Posición
 	Velocity	Velocidad
 	LLA position	Latitud, longitud y altura elipsoidal
+	Satellite lighting	Iluminación del satélite
+	Low precision lighting preview	Vista previa de baja precisión
+	Close lighting tracks	Cerrar pistas de iluminación
+	Sunlight	Luz solar
+	Penumbra	Penumbra
+	Umbra	Umbra
 	LLA rates	Tasas de cambio de posición LLA
 	Velocity heading	Rumbo y elevación de la velocidad
 	Speed magnitudes	Rapidez total, horizontal y del punto subsatelital
