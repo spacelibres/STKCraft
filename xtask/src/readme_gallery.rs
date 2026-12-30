@@ -7,8 +7,8 @@ fn readme_views_ship_in_both_languages_with_credits() {
     let credits = fs::read_to_string(root.join("ATTRIBUTION.md")).unwrap();
     for (locale, readme, prefix) in [("zh", "README.md", "docs/screenshots"), ("en", "docs/en/README.md", "../screenshots")] {
         let markdown = fs::read_to_string(root.join(readme)).unwrap();
-        for view in ["earth", "timeline", "constellation", "chain", "ground-track", "access", "orbit-report", "saturn"] {
-            let name = format!("{locale}-{view}.png");
+        for view in ["earth", "timeline", "constellation", "chain", "web-chain", "ground-track", "access", "orbit-report", "saturn"] {
+            let name = if view == "web-chain" { format!("{view}.png") } else { format!("{locale}-{view}.png") };
             let link = format!("{prefix}/{name}");
             assert!(
                 markdown.lines().any(|line| { line.contains(&format!("]({link})")) && line.contains("![") && !line.contains("![]") }),

@@ -2330,3 +2330,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Reproduce the mismatch between a focused link and a selected route. Bind frames to checked complete strands on the TAI timeline.
 2. Reuse one link set for 3D, the ground map and PNG export. Check handovers, expiration, hidden endpoints, row order, shared links and stale revisions.
 3. Audit the interval lemma, compare the Rust consumer with local MCP, inspect both themes and verify that hosted tools retain their existing permissions.
+
+### P2ew · F15 / H4 / I2 · Project Chain playback
+
+1. Reproduce unavailable Chain playback without a duplicate timeline. Review read-only project scope, revision binding, recovery and output limits.
+2. Share reconstruction of Chain, continuous and sampled results in the report library. Bind browser playback to the authorized object catalog, check source identities and reuse the desktop TAI frame API.
+3. Exercise handovers, expiry, visibility, reordering, same-name views, corrupt results and denied requests. Compare Rust, web and authorized project paths. Check both histories, paired assets and rollback.

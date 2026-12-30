@@ -20,34 +20,9 @@ pub use stkcraft_report::intervals::{DurationOrder, DurationRoute, StrandGrid};
 pub use stkcraft_report::intervals::{Operation, Series, Span, Table, combine};
 use stkcraft_scenario::timeline::{MAX_PINNED_INTERVALS, MAX_TRACKS};
 use stkcraft_trace::function_result;
-pub use strand::{ChainFrame, ChainMode, ChainPlayback, checked_chain_analysis, checked_chain_playback, checked_chain_route};
-pub(crate) use strand::{cursor_offset, project_chain};
+pub use strand::{checked_chain_analysis, checked_chain_playback, checked_chain_route};
 
-/// Read machine values once. Never parse the formatted report columns.
-pub fn windows_from_result(row: &Value) -> Option<Vec<(f64, f64)>> {
-    let values = row.get("windows").and_then(Value::as_array);
-    let parsed = (|| {
-        let values = values?;
-        if values.len() > MAX_PINNED_INTERVALS || row.get("count").is_some_and(|n| n.as_u64() != Some(values.len() as u64)) {
-            return None;
-        }
-        let mut windows = Vec::with_capacity(values.len());
-        for window in values {
-            let a = window.get("startMinutes")?.as_f64()?;
-            let b = window.get("endMinutes")?.as_f64()?;
-            if !a.is_finite() || !b.is_finite() || b <= a || windows.last().is_some_and(|&(_, end)| end > a) {
-                return None;
-            }
-            windows.push((a, b));
-        }
-        Some(windows)
-    })();
-    function_result("engine::intervals::windows_from_result", || {
-        json!({"input":{"time_scale":"TAI","unit":"min","windows":values.map(Vec::len)},
-        "output":{"count":parsed.as_ref().map(Vec::len)},"error":parsed.is_none()})
-    });
-    parsed
-}
+pub use stkcraft_report::chain::{ChainFrame, ChainMode, ChainPlayback, cursor_offset, project_chain, series_json, windows_from_result};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Evidence {
@@ -347,28 +322,6 @@ fn analyze(engine: &Engine, rows: &[Track<'_>], query: Option<(u32, usize)>) -> 
         "error":result.as_ref().err().map(error_class)})
     });
     result
-}
-
-/// Shared timeline and chain representation. Exact TAI offsets remain decimal strings.
-pub fn series_json(s: &Series) -> Value {
-    let windows: Vec<_> = s
-        .windows
-        .iter()
-        .zip(&s.spans)
-        .enumerate()
-        .map(|(i, (&(a, b), span))| {
-            json!({
-                "number":i+1,"startMinutes":a,"endMinutes":b,"durationSeconds":span.duration_ns as f64/1e9,
-                "startOffsetNs":span.start_ns.to_string(),"endOffsetNs":span.end_ns.to_string(),"durationNs":span.duration_ns.to_string()
-            })
-        })
-        .collect();
-    let value = json!({"count":s.windows.len(),"totalSeconds":s.total_seconds,"totalNs":s.total_ns.to_string(),"longestNumber":s.longest.map(|v|v+1),"windows":windows});
-    function_result(
-        "engine::intervals::series_json",
-        || json!({"input":{"windows":s.windows.len(),"time_scale":"TAI","unit":"ns"},"output":{"count":value.get("count"),"total_ns":s.total_ns.to_string()}}),
-    );
-    value
 }
 
 impl Comparison {

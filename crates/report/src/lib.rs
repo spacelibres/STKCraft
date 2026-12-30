@@ -13,6 +13,7 @@ use thiserror::Error;
 
 pub mod access;
 pub mod aer;
+pub mod chain;
 pub mod intervals;
 pub mod orbit;
 mod plot;

@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
 stkcraft-time.workspace = true
 stkcraft-render.workspace = true
+stkcraft-report.workspace = true
 stkcraft-math.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-mathlib.workspace = true

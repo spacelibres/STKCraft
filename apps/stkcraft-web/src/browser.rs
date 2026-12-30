@@ -38,19 +38,22 @@ fn focus_target(doc: &Document) -> Option<String> {
             return None;
         }
         match el.id().as_str() {
-            "position" | "view" | "minimum" | "offset-ns" | "duration-min" | "duration-max" | "duration-count" | "duration-gap" => {
+            "position" | "view" | "minimum" | "offset-ns" | "chain-step" | "duration-min" | "duration-max" | "duration-count" | "duration-gap" => {
                 return Some(format!("#{}", el.id()));
             }
             _ => {}
         }
         let node = el.closest("[data-cmd]").ok()??;
         let cmd = node.get_attribute("data-cmd")?;
-        if cmd.len() > 24 || !cmd.bytes().all(|b| b.is_ascii_lowercase()) {
+        if cmd.len() > 24 || !cmd.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
             return None;
         }
         let row = node.tag_name() == "TR";
         let tag = if row { "tr" } else { "button" };
         let mut selector = format!("{tag}[data-cmd='{cmd}']");
+        if let Some(mode) = node.get_attribute("data-mode").filter(|s| matches!(s.as_str(), "all" | "route" | "grid")) {
+            selector.push_str(&format!("[data-mode='{mode}']"));
+        }
         for attr in ["data-track", "data-index", "data-object"] {
             if let Some(v) = node.get_attribute(attr) {
                 selector.push_str(&format!("[{attr}='{}']", v.parse::<u64>().ok()?));
@@ -164,7 +167,7 @@ async fn load(client: &mut BrowserClient) -> Result<()> {
         let Submission::Complete(mut reply) = client.submit(&list).await? else { return Err(Error::Protocol) };
         let views = reply.result.get_mut("views").and_then(Value::as_array_mut).filter(|v| v.len() <= 16).ok_or(Error::Protocol)?;
         // Object browsing is independent of the presence of a saved timeline.
-        let catalog = if scene.result["objectCount"].as_u64().is_some_and(|n| n <= 4096) {
+        let mut catalog = if scene.result["objectCount"].as_u64().is_some_and(|n| n <= 4096) {
             let objects = command(client, "object.list", json!({}))?;
             let Submission::Complete(objects) = client.submit(&objects).await? else { return Err(Error::Protocol) };
             crate::panel::workspace::Catalog::read(&objects.result).ok_or(Error::Protocol)?
@@ -172,19 +175,22 @@ async fn load(client: &mut BrowserClient) -> Result<()> {
             Default::default()
         };
         let s = client.session();
+        if !s.capabilities.commands.iter().any(|cmd| cmd.id == "chain.access" && cmd.task) {
+            catalog.routes.clear();
+        }
         edit(|v| {
             v.clear();
+            v.views = std::mem::take(views);
             catalog.install(v);
             v.scene = scene.result;
-            v.views = std::mem::take(views);
             v.snapshot = Some(s.snapshot.clone());
             v.version = s.capabilities.software_version.clone();
             v.pick = 0;
             v.minimum = 0;
             v.status = if v.views.is_empty() {
-                "工程没有已保存的时间轴。请先在桌面端创建分轨视图。"
+                "工程中没有已保存的时间轴或可计算的链路。"
             } else {
-                "选择已保存的时间轴，计算当前场景的可见窗口。"
+                "选择时间轴或链路，计算当前场景的可见窗口。"
             }
             .into();
         })
@@ -224,9 +230,10 @@ async fn run(client: &mut BrowserClient, resume: bool, fields: Option<Map<String
             if resume {
                 return v.pending.clone().ok_or(Error::Protocol);
             }
-            let schema = &client.session().capabilities.commands.iter().find(|c| c.id == "timeline.compute").ok_or(Error::Protocol)?.input_schema;
+            let method = v.compute_method();
+            let schema = &client.session().capabilities.commands.iter().find(|c| c.id == method && c.task).ok_or(Error::Protocol)?.input_schema;
             let params = v.compute_params(schema, fields).ok_or(Error::Protocol)?;
-            let req = command(client, "timeline.compute", params)?;
+            let req = command(client, method, params)?;
             let recovery = remote::Recovery::new(client.session(), req).ok_or(Error::Protocol)?;
             v.pending = Some(recovery.clone());
             Ok(recovery)
@@ -476,6 +483,11 @@ fn controls(node: &Element, cmd: &str, event: &Event) -> Option<()> {
             v.status = "正在请求取消…".into();
             return Some(());
         }
+        if cmd.starts_with("chain-") {
+            return v
+                .chain_action(cmd, node.get_attribute("data-mode").as_deref(), node.get_attribute("data-index").and_then(|s| s.parse().ok()))
+                .then_some(());
+        }
         let m = v.model.as_mut()?;
         let index = node.get_attribute("data-track").and_then(|id| id.parse::<usize>().ok()).filter(|i| *i < m.tracks.len() + m.derived.len());
         v.playing = cmd == "play" && !v.playing;
@@ -702,6 +714,10 @@ fn keyboard(event: KeyboardEvent) {
         if event.key() == "Home" && !typing && !event.alt_key() && !event.shift_key() && target.closest("[data-float]").ok()?.is_none() {
             return Some("ui.camera.home");
         }
+        // Pair, offset and duration shortcuts operate only on a saved timeline.
+        if edit(|v| v.route.is_some())? {
+            return None;
+        }
         if target.id() == "offset-ns" && !event.alt_key() && !event.shift_key() {
             return match event.key().as_str() {
                 "Enter" => Some("applyoffset"),
@@ -815,6 +831,14 @@ fn click(event: Event) {
 
 fn select(event: Event) {
     let result = (|| {
+        if let Ok(input) = event.target()?.dyn_into::<HtmlInputElement>()
+            && input.id() == "chain-step"
+        {
+            let value = input.value().parse::<usize>().ok();
+            edit(|v| v.chain_action("chain-step", None, value))?;
+            render();
+            return Some(());
+        }
         let node = event.target()?.dyn_into::<HtmlSelectElement>().ok()?;
         let n = node.value().parse::<usize>().ok()?;
         edit(|v| {
@@ -825,6 +849,7 @@ fn select(event: Event) {
                 "minimum" => v.minimum = n as u64,
                 "view" if n < v.views.len() => {
                     v.pick = n;
+                    v.route_options = Default::default();
                     v.minimum = 0
                 }
                 _ => return None,

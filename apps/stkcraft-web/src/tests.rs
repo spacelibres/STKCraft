@@ -14,6 +14,8 @@ mod ordinal;
 // The archived tests reopen OEM and IERS files with the native engine.
 // Keep the browser's own tests buildable without that dependency.
 #[cfg(not(target_arch = "wasm32"))]
+mod chain;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod replay;
 mod schedule;
 mod workspace;

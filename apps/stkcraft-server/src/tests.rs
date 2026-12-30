@@ -57,6 +57,8 @@ fn authorized_project_methods_are_exactly_the_read_only_session_selection() {
     let Response::Session(session) = remote::decode(status, &body).unwrap() else { panic!() };
     let capabilities = session.capabilities;
     assert!(capabilities.read_only);
+    assert!(capabilities.commands.iter().any(|c| c.id == "chain.access" && c.task));
+    assert!(!capabilities.commands.iter().any(|c| matches!(c.id.as_str(), "object.create.chain" | "chain.set")));
     assert_eq!(capabilities.commands.len(), PROJECT_QUERIES.len());
     for id in PROJECT_QUERIES {
         assert_eq!(PROJECT_QUERIES.iter().filter(|&&name| name == id).count(), 1);

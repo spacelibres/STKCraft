@@ -644,7 +644,7 @@ fn chain_traces_distinguish_failures_without_names() {
         "engine::cmd_create_chain",
         "engine::cmd_set_chain",
         "engine::cmd_chain_access",
-        "engine::intervals::project_chain",
+        "report::chain::project_chain",
         "engine::intervals::checked_chain_route",
         "engine::intervals::checked_chain_analysis",
         "report::intervals::analyze_duration",
@@ -656,8 +656,8 @@ fn chain_traces_distinguish_failures_without_names() {
         assert!(events.iter().any(|e| e["error"].is_string()), "{id}");
         assert!(!serde_json::to_string(&events).unwrap().contains(name));
     }
-    assert!(log.iter().any(|v| v["function"] == "engine::intervals::routing_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
-    assert!(log.iter().any(|v| v["function"] == "engine::intervals::sampling_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
+    assert!(log.iter().any(|v| v["function"] == "report::chain::routing_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
+    assert!(log.iter().any(|v| v["function"] == "report::chain::sampling_json" && v["output"]["sha256"].as_str().is_some_and(|s| s.len() == 64)));
 }
 
 #[test]
