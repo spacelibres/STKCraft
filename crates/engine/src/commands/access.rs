@@ -16,11 +16,18 @@ pub(crate) fn access_constraint(value: &Value) -> Result<AccessConstraint, Engin
             .or_else(|| value.get("kind"))
             .and_then(Value::as_str)
             .ok_or_else(|| invalid_params("constraint: expected an object with type"))?;
-        // A second discriminator must not silently drop an illumination requirement.
+        if matches!(kind, "azimuth" | "sunGroundElevation") {
+            return stkcraft_access::AngleFilter::parse(value).map(AccessConstraint::Angle).ok_or_else(|| {
+                invalid_params("angles require endpoint and minDeg or maxDeg. Azimuth uses 0..360 and Sun ground elevation uses -90..90")
+            });
+        }
+        // A second discriminator must not silently drop angular bounds or illumination.
         if value.get("type").is_some() && value.get("kind").is_some()
+            || value.get("minDeg").is_some()
+            || value.get("maxDeg").is_some()
             || (kind != "lighting" && ["sunSource", "endpoint", "condition"].iter().any(|key| value.get(key).is_some()))
         {
-            return Err(invalid_params("use a single constraint type and put lighting fields on a lighting constraint"));
+            return Err(invalid_params("use a single constraint type and keep angular and lighting fields on their respective constraints"));
         }
         match kind.to_ascii_lowercase().as_str() {
             "minelevation" | "min_elevation" | "elevation" => {

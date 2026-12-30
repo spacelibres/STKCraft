@@ -166,6 +166,10 @@
 	Parent	父对象
 	Half angle	半角
 	Azimuth	方位角
+	Angle limits	角度范围
+	Sun ground elevation	地面太阳高度角
+	Across north	跨北向
+	Select a ground site or its sensor	请选择地面站、地面目标或其传感器
 	Elevation	俯仰角
 	Create object	创建对象
 	Rename object	重命名对象

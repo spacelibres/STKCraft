@@ -69,7 +69,9 @@ impl StkApp {
             min_range_rate_km_s: self.rate_min_on.then_some(self.rate_min_km_s),
             max_range_rate_km_s: self.rate_max_on.then_some(self.rate_max_km_s),
             los: self.access_los,
-            lighting: (self.access_lighting.from.is_some() || self.access_lighting.to.is_some()).then_some(self.access_lighting),
+            lighting: self.access_lighting.active().then_some(self.access_lighting),
+            from_azimuth_deg: self.from_azimuth_deg,
+            to_azimuth_deg: self.to_azimuth_deg,
             cone_half_angle_deg: self.access_cone_on.then_some(self.access_cone_half),
             rect_half_angles_deg: self.access_rect_on.then_some([self.access_rect_width, self.access_rect_height]),
             tracking: self.access_tracking,
@@ -380,6 +382,59 @@ impl StkApp {
                 light.sun_source = SunSource::AnalyticPreview;
             }
         });
+        let lang = self.language;
+        let ground = |name: Option<&str>| {
+            use stkcraft_scenario::ObjectRef;
+            let object = name.and_then(|s| scenario.object(s));
+            let host = match object {
+                Some(ObjectRef::Sensor(s)) => scenario.bound_sensor_links(s).ok().map(|links| links.parent),
+                other => other,
+            };
+            matches!(host, Some(ObjectRef::Facility(_) | ObjectRef::Target(_)))
+        };
+        let site_from = ground(self.access_from.as_deref());
+        let site_to = ground(self.access_to.as_deref());
+        let light = &mut self.access_lighting;
+        ui.collapsing(lang.t("Angle limits"), |ui| {
+            for (label, az, sun, site) in [
+                ("From", &mut self.from_azimuth_deg, &mut light.from_ground_elevation_deg, site_from),
+                ("To", &mut self.to_azimuth_deg, &mut light.to_ground_elevation_deg, site_to),
+            ] {
+                ui.push_id(label, |ui| {
+                    for (name, slot, range, is_azimuth) in [("Azimuth", az, [0., 360.], true), ("Sun ground elevation", sun, [-90., 90.], false)] {
+                        ui.horizontal_wrapped(|ui| {
+                            let mut on = slot.is_some();
+                            let enabled = is_azimuth || site || on;
+                            let toggle = ui.add_enabled(enabled, egui::Checkbox::new(&mut on, format!("{} · {}", lang.t(label), lang.t(name))));
+                            if toggle.changed() {
+                                *slot = on.then_some(range);
+                            }
+                            if !enabled {
+                                toggle.on_disabled_hover_text(lang.t("Select a ground site or its sensor"));
+                            }
+                            if let Some([lo, hi]) = slot {
+                                let [min, max] = range;
+                                for (value, hint) in [(&mut *lo, "Lower bound"), (&mut *hi, "Upper bound")] {
+                                    ui.add(egui::DragValue::new(value).speed(0.1).range(min..=max).max_decimals(8).suffix("°"))
+                                        .on_hover_text(lang.t(hint));
+                                }
+                                if is_azimuth && *lo > *hi {
+                                    ui.small(lang.t("Across north"));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        let valid_sites = (site_from || light.from_ground_elevation_deg.is_none()) && (site_to || light.to_ground_elevation_deg.is_none());
+        let valid_angles = self.track_filters().angles().into_iter().flatten().all(|f| f.valid());
+        if !valid_sites {
+            ui.colored_label(Tokens::get().warn, lang.t("Select a ground site or its sensor"));
+        }
+        if !valid_angles {
+            ui.colored_label(Tokens::get().warn, lang.t("Lower bound exceeds upper bound"));
+        }
         ui.collapsing(self.language.t("Pointing"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.access_cone_on, self.language.t("cone"));
@@ -400,7 +455,9 @@ impl StkApp {
         let mut report = false;
         let mut timeline = false;
         ui.horizontal_wrapped(|ui| {
-            compute = tool(ui, Icon::Compute, self.language.t("Compute access"), idle && valid_pair && valid_rate, false).clicked();
+            compute =
+                tool(ui, Icon::Compute, self.language.t("Compute access"), idle && valid_pair && valid_rate && valid_sites && valid_angles, false)
+                    .clicked();
             report = tool(ui, Icon::Report, self.language.t("Report"), idle && current, false).clicked();
             timeline = tool(ui, Icon::Timeline, self.language.t("Timeline"), true, self.windows.timeline).clicked();
         });
@@ -470,7 +527,7 @@ impl StkApp {
         }
         stkcraft_trace::function_result("ui::draw_access", || {
             json!({
-                "input":{"objects":count,"valid_pair":valid_pair,"valid_rate":valid_rate,"min_rate_km_s":self.rate_min_on.then_some(self.rate_min_km_s),"max_rate_km_s":self.rate_max_on.then_some(self.rate_max_km_s),"current":current,"time_scale":"TAI",
+                "input":{"objects":count,"valid_pair":valid_pair,"valid_rate":valid_rate,"valid_sites":valid_sites,"valid_angles":valid_angles,"min_rate_km_s":self.rate_min_on.then_some(self.rate_min_km_s),"max_rate_km_s":self.rate_max_on.then_some(self.rate_max_km_s),"current":current,"time_scale":"TAI",
                     "step_s":apply.map(|s|s.step_seconds),"tolerance_s":apply.map(|s|s.tolerance_seconds)},
                 "output":{"page":self.access_page,"compute":compute,"report":report,"timeline":timeline,"seek_minutes":seek_minutes,
                     "seek_applied":seek_result.as_ref().map(Result::is_ok),

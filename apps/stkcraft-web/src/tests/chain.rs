@@ -268,3 +268,30 @@ fn lighting_constraint_timeline_binds_phase_and_source_across_the_web_boundary()
     wrong["tracks"][0]["stateContext"]["access"]["constraints"][0]["condition"] = json!("umbra");
     assert!(parse(&wrong).is_none());
 }
+
+#[test]
+fn access_angles_reject_changed_axis_in_a_saved_web_track() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &Value::Null).unwrap();
+    e.execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":30.})).unwrap();
+    e.execute("object.create.facility", &json!({"name":"Site","body":"earth","lat":47.,"lon":15.,"height":0.})).unwrap();
+    let id = |name| e.require_scenario().unwrap().object(name).unwrap().id();
+    let track = json!({"fromId":id("Site"),"toId":id("ISS (ZARYA)"),"swatch":0,"visible":true,
+        "filters":{"fromAzimuthDeg":[350.,10.],"toAzimuthDeg":[0.,360.],"lighting":{"fromGroundElevationDeg":[-12.,90.],"sunSource":"analyticPreview"}}});
+    e.execute("timeline.set", &json!({"view":{"name":"Az","tracks":[track],"compact":false,"selected":0,"left":0.,"zoomPower":0}})).unwrap();
+    let scene = e.execute("scenario.info", &Value::Null).unwrap();
+    let snapshot = LocalClient::new(&mut e, Access::ReadOnly).unwrap().snapshot();
+    let params = json!({"name":"Az","includeTransitions":true});
+    let data = e.execute("timeline.compute", &params).unwrap();
+    let req = Request { protocol_version: PROTOCOL_VERSION, request_id: 1, expected: snapshot.clone(), method: "timeline.compute".into(), params };
+    let mut page = View { scene: scene.clone(), views: vec![data["view"].clone()], snapshot: Some(snapshot.clone()), ..View::default() };
+    page.publish(&req, data.clone(), None, false).unwrap();
+    let html = page.layout();
+    for hint in ["起点 · 方位角 350° → 0° → 10°", "终点 · 方位角 0° – 360°", "起点 · 地面太阳高度角 -12° – 90°", "低精度光照预览"]
+    {
+        assert!(html.contains(hint), "{hint}");
+    }
+    let mut wrong = data.clone();
+    wrong["tracks"][0]["stateContext"]["access"]["geometry"]["angles"]["site"] = json!("swapped");
+    assert!(Timeline::parse(&wrong, &data["view"], &scene, &snapshot, None).is_none());
+}

@@ -146,13 +146,13 @@ pub fn probe_formulas(geometry: &Value) -> Option<Value> {
         let g = GeometryUsage::deserialize(geometry).ok()?;
         let active = [
             ("frames.geodetic.inverse", g.satellite_inverses > 0),
-            ("access.aer.localHorizontal", g.local_elevations > 0),
+            ("access.aer.localHorizontal", g.local_elevations > 0 || g.sun_ground_elevation_tests > 0),
             ("access.aer.localRates", g.station_rates > 0),
             ("access.range.rate", g.station_rates > 0 || g.range_rate_filters > 0),
             ("access.visibility.lineOfSight", g.line_of_sight > 0),
             (stkcraft_mathlib::formulas::sensor::CONE_FORMULA, g.conic > 0),
             ("sensor.fov.rectangular", g.rectangular > 0),
-            ("sensor.pointing.nadir", g.nadir > 0),
+            ("sensor.pointing.nadir", g.nadir > 0 || g.orbital_azimuth_tests > 0),
         ];
         let mut rows = Vec::new();
         for (id, present) in active {

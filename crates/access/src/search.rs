@@ -17,6 +17,7 @@ pub struct Rejections {
 
 #[derive(Clone, Copy)]
 pub(super) struct Sample {
+    pub angles: angles::Angles,
     pub phases: [Option<lighting::Lighting>; 2],
     pub minutes: f64,
     pub epoch: stkcraft_time::Epoch,
@@ -177,6 +178,13 @@ impl Search<'_> {
                 use lighting::Lighting::{Sunlight, Umbra};
                 let opposite = a.phases.into_iter().zip(b.phases).any(|p| matches!(p, (Some(Sunlight), Some(Umbra)) | (Some(Umbra), Some(Sunlight))));
                 let phase_change = a.phases != b.phases;
+                // Two rejected probes can straddle an entire narrow angular
+                // pass. Also split hidden gaps when both probes are accepted.
+                let angular = wide
+                    && self.request.constraints.iter().any(|constraint| match constraint {
+                        AccessConstraint::Angle(f) => f.crosses(a.angles.value(*f), b.angles.value(*f)),
+                        _ => false,
+                    });
                 // Opposite range-rate signs can hide a pass or a gap, and
                 // switching blockers can hide an overlap of two constraints.
                 let turning = (a.radial < 0.0 && b.radial > 0.0) || (a.radial > 0.0 && b.radial < 0.0);
@@ -196,7 +204,7 @@ impl Search<'_> {
                 if !discover && !refining {
                     self.solution.max_probe_gap_s = self.solution.max_probe_gap_s.max(tai_s);
                 }
-                if discover || opposite || ((phase_change || transition) && wide) {
+                if discover || opposite || angular || ((phase_change || transition) && wide) {
                     if depth >= BISECTION_STEPS {
                         return Err(AccessError::InvalidRequest("access subdivision depth exceeded"));
                     }

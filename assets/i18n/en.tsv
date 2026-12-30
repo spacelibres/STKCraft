@@ -167,6 +167,10 @@
 	Parent	Parent
 	Half angle	Half angle
 	Azimuth	Azimuth
+	Angle limits	Angle limits
+	Sun ground elevation	Sun ground elevation
+	Across north	Across north
+	Select a ground site or its sensor	Select a ground site or its sensor
 	Elevation	Elevation
 	Create object	Create object
 	Rename object	Rename object

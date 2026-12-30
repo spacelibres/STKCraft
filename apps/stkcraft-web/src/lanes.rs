@@ -44,6 +44,10 @@ pub(super) fn mask(filters: Option<TrackFilters>) -> (String, String) {
             symbol = glyph!("ui-aer");
             hint = format!("{v}°");
         }
+        for filter in f.angles().into_iter().flatten() {
+            parts.push(filter.caption(["起点", "终点", "方位角", "地面太阳高度角"]));
+            symbol = glyph!("ui-aer");
+        }
         if let Some(light) = f.lighting {
             for (end, selection) in [("起点", light.from), ("终点", light.to)] {
                 if let Some(value) = selection {

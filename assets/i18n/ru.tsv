@@ -166,6 +166,10 @@
 	Parent	Родитель
 	Half angle	Половина угла
 	Azimuth	Азимут
+	Angle limits	Пределы углов
+	Sun ground elevation	Высота Солнца на земле
+	Across north	Через север
+	Select a ground site or its sensor	Выберите наземный пункт или его датчик
 	Elevation	Угол места
 	Create object	Создать объект
 	Rename object	Переименовать объект

@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json};
 use stkcraft_modules::access::{AccessEndpoint, LightingFilter};
-pub use stkcraft_modules::access::{LightingCondition, SunSource};
+pub use stkcraft_modules::access::{AngleFilter, LightingCondition, SunSource};
 use stkcraft_trace::function_result;
 
 pub const MAX_VIEWS: usize = 16;
@@ -121,15 +121,27 @@ pub struct TimelineTrack {
 }
 
 /// The two directed endpoints share a single, explicit solar model.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackLighting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<LightingCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<LightingCondition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_ground_elevation_deg: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_ground_elevation_deg: Option<[f64; 2]>,
     #[serde(default)]
     pub sun_source: SunSource,
+}
+
+impl TrackLighting {
+    pub fn active(self) -> bool {
+        let active = self.from.is_some() || self.to.is_some() || self.from_ground_elevation_deg.is_some() || self.to_ground_elevation_deg.is_some();
+        function_result("scenario::TrackLighting::active", || json!({"input":self,"output":{"active":active}}));
+        active
+    }
 }
 
 // MapAccessDeserializer passes a map to its target. Deserialize the inner
@@ -143,6 +155,10 @@ fn named_lighting<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TrackLightin
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackFilters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_azimuth_deg: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_azimuth_deg: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_elevation_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,6 +197,23 @@ pub fn range_rate_filter(min: Option<f64>, max: Option<f64>) -> Value {
 }
 
 impl TrackFilters {
+    /// Canonical order after the other filters. Keep both endpoints even
+    /// when equal numerical bounds refer to different coordinate systems.
+    pub fn angles(self) -> [Option<AngleFilter>; 4] {
+        let light = self.lighting.unwrap_or_default();
+        let az = |endpoint, [min_deg, max_deg]: [f64; 2]| AngleFilter::Azimuth { endpoint, min_deg, max_deg };
+        let sun =
+            |endpoint, [min_deg, max_deg]: [f64; 2]| AngleFilter::SunGroundElevation { endpoint, min_deg, max_deg, sun_source: light.sun_source };
+        let angles = [
+            self.from_azimuth_deg.map(|v| az(AccessEndpoint::From, v)),
+            self.to_azimuth_deg.map(|v| az(AccessEndpoint::To, v)),
+            light.from_ground_elevation_deg.map(|v| sun(AccessEndpoint::From, v)),
+            light.to_ground_elevation_deg.map(|v| sun(AccessEndpoint::To, v)),
+        ];
+        function_result("scenario::TrackFilters::angles", || json!({"input":self,"output":angles}));
+        angles
+    }
+
     /// Match the actual ordered constraint list. Two lanes may have identical
     /// endpoints but different masks. A rectangular sensor also records its axes.
     pub fn matches_access_context(self, context: &Value) -> bool {
@@ -218,7 +251,8 @@ impl TrackFilters {
     pub(super) fn valid(self) -> bool {
         let half = |a: &f64| (0.0..=180.0).contains(a);
         let valid = self.min_elevation_deg.is_none_or(|a| (-90.0..=90.0).contains(&a))
-            && self.lighting.is_none_or(|light| light.from.is_some() || light.to.is_some())
+            && self.lighting.is_none_or(TrackLighting::active)
+            && self.angles().into_iter().flatten().all(AngleFilter::valid)
             && self.range_km.is_none_or(|[lo, hi]| lo >= 0.0 && lo <= hi && hi.is_finite())
             && self.min_range_rate_km_s.is_none_or(f64::is_finite)
             && self.max_range_rate_km_s.is_none_or(f64::is_finite)
@@ -259,6 +293,7 @@ impl TrackFilters {
                 }
             }
         }
+        items.extend(self.angles().into_iter().flatten().map(|f| json!(f)));
         function_result("scenario::timeline::TrackFilters::constraints", || json!({"input":self,"output":{"count":items.len()}}));
         items
     }

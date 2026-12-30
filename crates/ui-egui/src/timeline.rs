@@ -112,6 +112,12 @@ fn boundary(lang: Language, run: &AccessRun, index: usize, start: bool) -> Strin
                         "minElevation" => "min elevation",
                         "range" => "range",
                         "rangeRate" => "Range rate",
+                        "azimuth" | "sunGroundElevation" => {
+                            let angle = stkcraft_scenario::timeline::AngleFilter::parse(c)?;
+                            let label = angle.caption([lang.t("From"), lang.t("To"), lang.t("Azimuth"), lang.t("Sun ground elevation")]);
+                            reasons.push(format!("{label} #{i}"));
+                            continue;
+                        }
                         "lighting" => {
                             let end = match c.get("endpoint")?.as_str()? {
                                 "from" => lang.t("From"),

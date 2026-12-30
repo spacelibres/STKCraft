@@ -29,6 +29,8 @@ pub fn contract() -> Value {
 #[derive(Clone, Copy, Debug)]
 pub enum Vector {
     DisplacementKm([f64; 3]),
+    /// Cross-track (nadir × along), along-track, outward radial, in km.
+    NadirDisplacementKm([f64; 3]),
     FixedVelocityKmPerSecond([f64; 3]),
 }
 
@@ -48,9 +50,10 @@ pub struct Direction {
 #[cfg(feature = "geometry")]
 pub fn resolve(vector: Vector) -> Option<Direction> {
     use super::geometry::{CoordinateSystem, to_coordinates};
-    let (enu, eps, unit) = match vector {
-        Vector::DisplacementKm(v) => (v, SIGHT_EPS, "km"),
-        Vector::FixedVelocityKmPerSecond(v) => (v, VELOCITY_EPS, "km/s"),
+    let (enu, eps, unit, frame) = match vector {
+        Vector::DisplacementKm(v) => (v, SIGHT_EPS, "km", "geodetic_enu"),
+        Vector::NadirDisplacementKm(v) => (v, SIGHT_EPS, "km", "cross_along_radial"),
+        Vector::FixedVelocityKmPerSecond(v) => (v, VELOCITY_EPS, "km/s", "geodetic_enu"),
     };
     let [east, north, up] = enu;
     let result = (|| {
@@ -88,8 +91,8 @@ pub fn resolve(vector: Vector) -> Option<Direction> {
         Some(Direction { azimuth_rad: defined.then_some(az), elevation_rad: Some(el), magnitude, horizontal })
     })();
     function_result("modules::horizontal::resolve", || {
-        json!({"input":{"source":super::releases::GEOMETRY_REVISION,"call":CALL,"frame":"geodetic_enu",
-            "enu":enu,"unit":unit,"time_scale":"TAI","singularity_eps":eps},
+        json!({"input":{"source":super::releases::GEOMETRY_REVISION,"call":CALL,"frame":frame,
+            "components":enu,"unit":unit,"time_scale":"TAI","singularity_eps":eps},
             "output":result.map(|v|json!({"azimuth_rad":v.azimuth_rad,"elevation_rad":v.elevation_rad,
                 "horizontal":v.horizontal,"magnitude":v.magnitude,"unit":unit})),
             "error":result.is_none()})

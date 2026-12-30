@@ -8,8 +8,10 @@ use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_for_body};
 use thiserror::Error;
 
+mod angles;
 mod illumination;
 pub use illumination::lighting_source;
+pub use stkcraft_modules::access::AngleFilter;
 pub use stkcraft_modules::access::{AccessEndpoint, LightingCondition, LightingFilter, SunSource};
 pub mod lighting;
 mod search;
@@ -61,6 +63,7 @@ pub struct AccessRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccessConstraint {
+    Angle(AngleFilter),
     Lighting(LightingFilter),
     MinElevationDeg(f64),
     RangeKm {
@@ -381,7 +384,14 @@ fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
                         return Err(AccessError::InvalidConstraint("rectangular FOV must be in 0..=180 deg"));
                     }
                 }
-                AccessConstraint::Lighting(_) | AccessConstraint::LineOfSight | AccessConstraint::Tracking | AccessConstraint::SensorFov => {}
+                AccessConstraint::Angle(filter) if !filter.valid() => {
+                    return Err(AccessError::InvalidConstraint("invalid angular bounds in degrees"));
+                }
+                AccessConstraint::Angle(_)
+                | AccessConstraint::Lighting(_)
+                | AccessConstraint::LineOfSight
+                | AccessConstraint::Tracking
+                | AccessConstraint::SensorFov => {}
             }
         }
         Ok(())
@@ -417,11 +427,14 @@ fn evaluate(
         if !range.is_finite() || !radial.is_finite() {
             return Err(AccessError::InvalidRequest("non-finite relative geometry"));
         }
+        let mut angles = angles::Angles::default();
+        let phases = match light {
+            Some(l) => l.phases(scenario, &from, &to, usage, &mut angles)?,
+            None => [None, None],
+        };
         let mut sample = Sample {
-            phases: match light {
-                Some(l) => l.phases(scenario, &from, &to, usage)?,
-                None => [None, None],
-            },
+            phases,
+            angles,
             minutes,
             epoch: from.epoch,
             radial,
@@ -438,9 +451,9 @@ fn evaluate(
         // basis in ECEF. A spacecraft's moving local vertical would need
         // its own basis derivative. Fixed grid discovery uses no rates.
         let mut elevation_at = |point: &Point, direction, relative_velocity| -> Result<_, AccessError> {
-            let Some((lat, lon)) = point.lat_lon else { return Ok((None, None)) };
+            let Some((lat, lon)) = point.lat_lon else { return Ok((None, None, None)) };
             let enu = ecef_to_enu(direction, lat, lon);
-            let (_, el, _) = stkcraft_mathlib::formulas::access::local_aer([enu.x, enu.y, enu.z])
+            let (az, el, _) = stkcraft_mathlib::formulas::access::local_aer([enu.x, enu.y, enu.z])
                 .ok_or(AccessError::InvalidRequest("invalid elevation sightline"))?;
             usage.local_elevations += 1;
             let elevation = el.to_degrees();
@@ -453,11 +466,27 @@ fn evaluate(
             } else {
                 None
             };
-            Ok((Some(elevation), rate))
+            Ok((Some(elevation), rate, az.map(f64::to_degrees)))
         };
-        let (elevation, from_rate) = elevation_at(&from, delta, velocity)?;
+        let (elevation, from_rate, from_az) = elevation_at(&from, delta, velocity)?;
         let reverse = delta.scale(-1.);
-        let (destination, to_rate) = if to.elevation_mask_deg.is_some() { elevation_at(&to, reverse, velocity.scale(-1.))? } else { (None, None) };
+        let (destination, to_rate, to_az) =
+            if to.elevation_mask_deg.is_some() { elevation_at(&to, reverse, velocity.scale(-1.))? } else { (None, None, None) };
+        for ((endpoint, name, p, ray, local), slot) in
+            [(AccessEndpoint::From, &request.from, &from, delta, from_az), (AccessEndpoint::To, &request.to, &to, reverse, to_az)]
+                .into_iter()
+                .zip(&mut sample.angles.azimuth)
+        {
+            if request.constraints.iter().any(|c| matches!(c, AccessConstraint::Angle(AngleFilter::Azimuth{endpoint:e,..}) if *e==endpoint)) {
+                usage.azimuth_tests += 1;
+                *slot = if p.elevation_mask_deg.is_some() {
+                    local
+                } else {
+                    usage.orbital_azimuth_tests += 1;
+                    angles::orbital(scenario, name, minutes, resolver, p, ray)?
+                };
+            }
+        }
         sample.station_rates_rad_s = [from_rate, to_rate];
         sample.rejected.from_mask = from.elevation_mask_deg.is_some_and(|mask| elevation.is_none_or(|el| el < mask));
         sample.rejected.to_mask = to.elevation_mask_deg.is_some_and(|mask| destination.is_none_or(|el| el < mask));
@@ -489,6 +518,7 @@ fn evaluate(
             // The public Rust API must protect the same mask as the command parser.
             let bit = 1u64.checked_shl(index as u32).ok_or(AccessError::InvalidConstraint("at most 64 constraints"))?;
             let ok = match constraint {
+                AccessConstraint::Angle(f) => f.accepts(sample.angles.value(*f)),
                 AccessConstraint::Lighting(filter) => {
                     let [a, b] = sample.phases;
                     let phase = match filter.endpoint {

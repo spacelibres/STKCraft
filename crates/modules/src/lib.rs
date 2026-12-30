@@ -195,8 +195,8 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2fa",
-        "updated":"2026-12-30"
+        "planRevision":"P2fb",
+        "updated":"2026-12-31"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
     identity

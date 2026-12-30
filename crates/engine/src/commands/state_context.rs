@@ -625,6 +625,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             .iter()
             .map(|c| match c {
                 AccessConstraint::Lighting(filter) => json!(filter),
+                AccessConstraint::Angle(filter) => json!(filter),
                 AccessConstraint::LineOfSight => json!("los"),
                 AccessConstraint::Tracking => json!("tracking"),
                 AccessConstraint::SensorFov => json!("sensorFov"),
@@ -641,12 +642,15 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
         let g = solution.geometry;
         let mut geometry = serde_json::to_value(g).map_err(|_| EngineError::AnalysisWorker)?;
         geometry["scope"] = json!("probeGeometry");
+        if request.constraints.iter().any(|c| matches!(c, AccessConstraint::Angle(_))) {
+            geometry["angles"] = stkcraft_modules::access::angle_contract();
+        }
         if let Some(source) = stkcraft_access::lighting_source(request)? {
             geometry["lighting"] = stkcraft_modules::access::lighting_contract(source);
         }
         geometry["algorithmStatus"] = json!("unproved");
         geometry["formulas"] = evidence::probe_formulas(&geometry).ok_or(EngineError::AnalysisWorker)?;
-        if g.local_elevations > 0 {
+        if g.local_elevations > 0 || g.sun_ground_elevation_tests > 0 {
             geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
         }
         if g.conic > 0 {

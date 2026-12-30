@@ -2,7 +2,9 @@
 use serde_json::{Value, json};
 use stkcraft_trace::function_result;
 
+mod angles;
 mod lighting;
+pub use angles::{ANGLE_ACCESS_LEMMA, AngleFilter, angle_contract};
 pub use lighting::{AccessEndpoint, LIGHTING_ACCESS_LEMMA, LightingCondition, LightingFilter, SunSource, lighting_contract};
 
 pub const ADAPTIVE_ALGORITHM: &str = "access-v2";
@@ -82,4 +84,10 @@ pub struct GeometryUsage {
     /// Each requested endpoint is classified once per probe, even on a zero-length ray.
     #[serde(rename = "lightingTests", default, skip_serializing_if = "lighting::is_zero")]
     pub lighting_tests: u64,
+    #[serde(rename = "azimuthTests", default, skip_serializing_if = "lighting::is_zero")]
+    pub azimuth_tests: u64,
+    #[serde(rename = "orbitalAzimuthTests", default, skip_serializing_if = "lighting::is_zero")]
+    pub orbital_azimuth_tests: u64,
+    #[serde(rename = "sunGroundElevationTests", default, skip_serializing_if = "lighting::is_zero")]
+    pub sun_ground_elevation_tests: u64,
 }
