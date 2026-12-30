@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.153] - 2026-12-30
+
+### Changes
+
+- P2fa · 2026-12-30 · F5 / F7 · Evaluate six lighting conditions per endpoint on the access solver clock with a common solar source.
+
+### Migration
+
+- P2fa · Existing projects without lighting retain their behaviour. Projects saved with `filters.lighting` require a compatible reader. The default requires verified DE440s and LSK. Analytic preview is explicit.
+
+### Validation
+
+- P2fa · Compared four sunlight, eight penumbra and five umbra intervals across access, timeline and access reports using the historical sample and DE440s. Checked horizon contacts independently for a synthetic equatorial site. Tested both endpoints, project reload, MCP, web and desktop. Lean checked real inequalities. The full algorithm remains unproved.
+
+### Limitations
+
+- P2fa · Satellite occultation uses a spherical Earth. Surface sites use the local geometric horizon. Refraction and terrain are excluded. Brief grazing events may be missed. STK accuracy is unmeasured.
+
 ## [0.1.152] - 2026-12-30
 
 ### Changes

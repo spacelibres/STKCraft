@@ -34,6 +34,17 @@ fn edge(b: &BoundaryEvidence, start: bool, epoch: Epoch, filters: &[Value]) -> O
                     "minElevation" => "最低仰角",
                     "range" => "距离",
                     "rangeRate" => "距离变化率",
+                    "lighting" => {
+                        let end = match spec.get("endpoint")?.as_str()? {
+                            "from" => "起点",
+                            "to" => "终点",
+                            _ => return None,
+                        };
+                        let phase =
+                            <stkcraft_scenario::timeline::LightingCondition as serde::Deserialize>::deserialize(spec.get("condition")?).ok()?;
+                        reasons.push(format!("{end} · {} #{i}", phase.caption(["日照", "半影", "本影"])));
+                        continue;
+                    }
                     "los" => "地球视线",
                     "cone" => "圆锥视场",
                     "rect" => "矩形视场",

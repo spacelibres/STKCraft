@@ -8,11 +8,14 @@ use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_for_body};
 use thiserror::Error;
 
+mod illumination;
+pub use illumination::lighting_source;
+pub use stkcraft_modules::access::{AccessEndpoint, LightingCondition, LightingFilter, SunSource};
 pub mod lighting;
 mod search;
 mod timing;
 use search::Sample;
-pub use search::{AccessSolution, EventBoundary, Rejections, WindowEvents, solve_access_with_resolver};
+pub use search::{AccessSolution, EventBoundary, Rejections, WindowEvents, solve_access_with_resolver, solve_access_with_sun};
 pub use stkcraft_modules::access::{ADAPTIVE_ALGORITHM, FIXED_ALGORITHM, GeometryUsage, LOS_ALLOWANCE_KM, MAX_SAMPLES, SearchMode};
 pub use timing::{BoundaryTiming, WindowTiming};
 
@@ -58,6 +61,7 @@ pub struct AccessRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccessConstraint {
+    Lighting(LightingFilter),
     MinElevationDeg(f64),
     RangeKm {
         min: f64,
@@ -377,7 +381,7 @@ fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
                         return Err(AccessError::InvalidConstraint("rectangular FOV must be in 0..=180 deg"));
                     }
                 }
-                AccessConstraint::LineOfSight | AccessConstraint::Tracking | AccessConstraint::SensorFov => {}
+                AccessConstraint::Lighting(_) | AccessConstraint::LineOfSight | AccessConstraint::Tracking | AccessConstraint::SensorFov => {}
             }
         }
         Ok(())
@@ -399,6 +403,7 @@ fn evaluate(
     minutes: f64,
     resolver: &StateResolver<'_>,
     mode: SearchMode,
+    light: Option<illumination::Probe<'_>>,
     usage: &mut GeometryUsage,
 ) -> Result<Sample, AccessError> {
     let mut rate_km_s = None;
@@ -412,8 +417,18 @@ fn evaluate(
         if !range.is_finite() || !radial.is_finite() {
             return Err(AccessError::InvalidRequest("non-finite relative geometry"));
         }
-        let mut sample =
-            Sample { minutes, epoch: from.epoch, radial, station_rates_rad_s: [None; 2], below_minimum: 0, rejected: Rejections::default() };
+        let mut sample = Sample {
+            phases: match light {
+                Some(l) => l.phases(scenario, &from, &to, usage)?,
+                None => [None, None],
+            },
+            minutes,
+            epoch: from.epoch,
+            radial,
+            station_rates_rad_s: [None; 2],
+            below_minimum: 0,
+            rejected: Rejections::default(),
+        };
         if range == 0.0 {
             usage.degenerate += 1;
             sample.rejected.degenerate = true;
@@ -474,6 +489,14 @@ fn evaluate(
             // The public Rust API must protect the same mask as the command parser.
             let bit = 1u64.checked_shl(index as u32).ok_or(AccessError::InvalidConstraint("at most 64 constraints"))?;
             let ok = match constraint {
+                AccessConstraint::Lighting(filter) => {
+                    let [a, b] = sample.phases;
+                    let phase = match filter.endpoint {
+                        AccessEndpoint::From => a,
+                        AccessEndpoint::To => b,
+                    };
+                    filter.condition.accepts(phase.ok_or(AccessError::InvalidConstraint("lighting source required"))?)
+                }
                 AccessConstraint::MinElevationDeg(minimum) => elevation.is_some_and(|value| value >= *minimum),
                 AccessConstraint::RangeKm { min, max } => {
                     let below = compare_range(*min).is_lt();
@@ -524,7 +547,7 @@ fn evaluate(
     stkcraft_trace::function_result("access::evaluate", || {
         stkcraft_trace::json!({
             "input":{"minutes_from_scenario_epoch":minutes,"time_scale":"TAI","frame":"ECEF","constraints":request.constraints.len(),"adaptive":mode==SearchMode::Adaptive},
-            "output":result.as_ref().ok().map(|p|stkcraft_trace::json!({"elevation_rates_rad_s":p.station_rates_rad_s,"satisfied":p.rejected==Rejections::default(),
+            "output":result.as_ref().ok().map(|p|stkcraft_trace::json!({"lighting":p.phases,"elevation_rates_rad_s":p.station_rates_rad_s,"satisfied":p.rejected==Rejections::default(),
                 "explicit_failures":p.rejected.explicit.count_ones(),"radial_dot_km2_s":p.radial,"range_rate_km_s":rate_km_s})),
             "error":result.as_ref().err().map(error_class)
         })
@@ -562,10 +585,11 @@ fn preflight(
     request: &AccessRequest,
     resolver: &StateResolver<'_>,
     mode: SearchMode,
+    light: Option<illumination::Probe<'_>>,
     usage: &mut GeometryUsage,
 ) -> Result<(Sample, Sample), AccessError> {
     let mut at = |bound: &'static str, minutes| {
-        let result = evaluate(scenario, request, minutes, resolver, mode, usage);
+        let result = evaluate(scenario, request, minutes, resolver, mode, light, usage);
         stkcraft_trace::function_result("access::preflight", || {
             let input = stkcraft_trace::json!({
                 "bound": bound, "minutes_from_scenario_epoch": minutes, "time_scale": "TAI", "frame": "ECEF",
@@ -1333,7 +1357,7 @@ mod tests {
         let request = window_request("R", ISS, (-0.1, 0.1), 3.0, 0.01, vec![]);
         let pass = straight_pass(&scenario);
         assert_eq!(
-            evaluate(&scenario, &request, 0.0, &pass, SearchMode::Fixed, &mut GeometryUsage::default()).unwrap().rejected,
+            evaluate(&scenario, &request, 0.0, &pass, SearchMode::Fixed, None, &mut GeometryUsage::default()).unwrap().rejected,
             Rejections::default()
         );
         assert_eq!(compute_access_with_resolver(&scenario, &request, &pass).unwrap(), [AccessWindow { start_minutes: -0.1, stop_minutes: 0.1 }]);
@@ -1363,7 +1387,7 @@ mod tests {
         let mut last_true = request.start_minutes;
         for index in 0..=count {
             let minutes = (request.start_minutes + index as f64 * grid_s / 60.0).min(request.stop_minutes);
-            let ok = evaluate(scenario, request, minutes, resolver, SearchMode::Fixed, &mut GeometryUsage::default()).unwrap().rejected
+            let ok = evaluate(scenario, request, minutes, resolver, SearchMode::Fixed, None, &mut GeometryUsage::default()).unwrap().rejected
                 == Rejections::default();
             match (ok, open) {
                 (true, None) => open = Some(minutes),

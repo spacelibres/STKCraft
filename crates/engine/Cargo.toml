@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-stkcraft-modules = { workspace = true, features = ["geometry"] }
+stkcraft-modules = { workspace = true, features = ["geometry", "schema"] }
 stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true

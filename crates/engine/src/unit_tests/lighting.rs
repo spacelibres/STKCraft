@@ -189,3 +189,197 @@ fn satellite_lighting_playback_verifies_evidence_and_half_open_cursor() {
         assert!(read(&bad).is_none(), "{path}");
     }
 }
+
+#[test]
+fn lighting_constraint_finds_penumbra_inside_coarse_access_steps() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &json!({})).unwrap();
+    let p = json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","startMinutes":0.,"stopMinutes":360.,
+        "stepSeconds":60.,"toleranceSeconds":0.001,
+        "constraints":[{"type":"lighting","endpoint":"from","condition":"penumbra","sunSource":"analyticPreview"}]});
+    let access = e.execute("access.compute", &p).unwrap();
+    assert!(access["count"].as_u64().unwrap() >= 2);
+}
+
+#[test]
+fn lighting_constraint_six_phase_sets_agree_with_the_satellite_report() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &json!({})).unwrap();
+    let epoch = e.require_scenario().unwrap().epoch;
+    let times = e
+        .mission_snapshot()
+        .lighting_times("ISS (ZARYA)", Some((0., 360.)), AccessSettings { step_seconds: 60., tolerance_seconds: 0.001 }, SunSource::AnalyticPreview)
+        .unwrap();
+    let seconds = |t: Epoch| t.duration_since(epoch).unwrap().seconds_f64();
+    for (condition, phases) in [
+        ("directSun", vec![Sunlight]),
+        ("penumbra", vec![Penumbra]),
+        ("umbra", vec![Umbra]),
+        ("penumbraOrDirectSun", vec![Penumbra, Sunlight]),
+        ("penumbraOrUmbra", vec![Penumbra, Umbra]),
+        ("umbraOrDirectSun", vec![Umbra, Sunlight]),
+    ] {
+        let mut expected: Vec<(f64, f64)> = Vec::new();
+        for row in &times.solution.intervals {
+            if phases.contains(&row.state) {
+                let (a, b) = (seconds(row.timing.start.estimate), seconds(row.timing.stop.estimate));
+                if let Some(last) = expected.last_mut()
+                    && last.1 == a
+                {
+                    last.1 = b;
+                } else {
+                    expected.push((a, b));
+                }
+            }
+        }
+        assert!(expected.len() > 1);
+        for (from, to, endpoint, mode) in [("ISS (ZARYA)", "GPS BIIR-5", "from", "fixed"), ("GPS BIIR-5", "ISS (ZARYA)", "to", "adaptive")] {
+            let p = json!({"from":from,"to":to,"startMinutes":0.,"stopMinutes":360.,"stepSeconds":60.,"toleranceSeconds":0.001,"searchMode":mode,
+                "constraints":[{"type":"lighting","endpoint":endpoint,"condition":condition,"sunSource":"analyticPreview"}]});
+            let answer = e.execute("access.compute", &p).unwrap();
+            let windows = answer["windows"].as_array().unwrap();
+            assert_eq!(windows.len(), expected.len(), "{condition} {mode}");
+            for (row, &(a, b)) in windows.iter().zip(&expected) {
+                for (key, t) in [("startMinutes", a), ("endMinutes", b)] {
+                    let dt = row[key].as_f64().unwrap() * 60. - t;
+                    assert!(dt.abs() <= 0.002, "{condition} {mode} {key} {dt} s");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lighting_constraint_binds_unique_endpoints_and_rejects_changed_evidence() {
+    use stkcraft_compute_api::timeline::evidence::checked_probe_usage;
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &json!({})).unwrap();
+    e.execute("object.create.facility", &json!({"name":"Origin","body":"earth","lat":0.,"lon":0.,"height":0.})).unwrap();
+    e.execute(
+        "object.create.sensor",
+        &json!({"name":"Camera","parent":"Origin","boresight":"tracking","target":"ISS (ZARYA)","fovType":"cone","halfAngleDeg":30.}),
+    )
+    .unwrap();
+    let from = json!({"type":"lighting","endpoint":"from","condition":"umbra","sunSource":"analyticPreview"});
+    let to = json!({"type":"lighting","endpoint":"to","condition":"directSun","sunSource":"analyticPreview"});
+    let mut p = json!({"from":"Camera","to":"ISS (ZARYA)","startMinutes":0.,"stopMinutes":1.,"constraints":[from,from,to]});
+    let result = e.execute("access.compute", &p).unwrap();
+    let context = &result["stateContext"];
+    let usage = checked_probe_usage(context, (0., 1.)).unwrap();
+    let n = context["access"]["search"]["evaluations"].as_u64().unwrap();
+    assert_eq!(usage.lighting_tests, 2 * n);
+    for path in [
+        "/access/geometry/lightingTests",
+        "/access/geometry/lighting/sunRadiusKm",
+        "/access/constraints/0/sunSource",
+        "/access/geometry/lighting/sunSource",
+        "/access/geometry/lighting/conditionLemma",
+    ] {
+        let mut corrupt = context.clone();
+        *corrupt.pointer_mut(path).unwrap() = Value::Null;
+        assert!(checked_probe_usage(&corrupt, (0., 1.)).is_none(), "{path}");
+    }
+    for invalid in [
+        json!({"type":"lighting","endpoint":"from","condition":"umbra"}),
+        json!({"type":"los","kind":"lighting"}),
+        json!({"type":"lighting","endpoint":"to","condition":"umbra","sunSource":"auto"}),
+        json!({"type":"lighting","endpoint":"both","condition":"penumbra","sunSource":"analyticPreview"}),
+        json!({"type":"lighting","endpoint":"from","condition":"all","sunSource":"analyticPreview"}),
+        json!({"type":"lighting","endpoint":"from","condition":"umbra","sunSource":"analyticPreview","extra":true}),
+    ] {
+        p["constraints"] = json!([invalid]);
+        assert!(e.execute("access.compute", &p).is_err(), "{invalid}");
+    }
+    p["constraints"] = json!([from, to]);
+    p["constraints"][1]["sunSource"] = json!("de440s");
+    assert!(e.execute("access.compute", &p).is_err());
+}
+
+#[test]
+#[ignore = "requires separately checked DE440s and leap-second kernels"]
+fn lighting_constraint_pinned_source_and_equatorial_horizon() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &json!({})).unwrap();
+    e.execute("object.create.facility", &json!({"name":"Origin","body":"earth","lat":0.,"lon":0.,"height":0.})).unwrap();
+    // Synthetic near-synchronous orbit, overhead throughout this one-day fixture.
+    use sha2::{Digest, Sha256};
+    let dir = temp_dir();
+    let path = dir.join("earth-gm.tpc");
+    let bytes = format!("KPL/PCK\n\\begindata\nBODY399_GM = {}\n", stkcraft_math::WGS84_MU_KM3_S2);
+    std::fs::write(&path, &bytes).unwrap();
+    let expected = format!("{:x}", Sha256::digest(bytes.as_bytes()));
+    e.execute("kernel.bind_gm", &json!({"path":path,"body":399,"sha256":expected,"dynamicalConvention":"geocentricTtScaled"})).unwrap();
+    let scene = e.require_scenario().unwrap();
+    let x = scene
+        .earth_rotation()
+        .transform_at(Frame::Ecef, Frame::Icrf, stkcraft_math::Vec3::new(1., 0., 0.), scene.epoch, |t| scene.eop_at(t))
+        .unwrap();
+    let orbit = json!({"epochTai":scene.epoch.parts().unwrap(),"frame":"icrf","dynamicalConvention":"geocentricTtScaled",
+        "semiMajorAxisKm":42164.,"eccentricity":0.,"inclinationDeg":0.,"raanDeg":0.,"argPerigeeDeg":0.,
+        "trueAnomalyDeg":x.y.atan2(x.x).to_degrees().rem_euclid(360.)});
+    e.execute("object.create.satellite", &json!({"name":"Geo","body":"earth","orbit":orbit})).unwrap();
+    let mut p = json!({"from":"Origin","to":"Geo","startMinutes":0.,"stopMinutes":1440.,"stepSeconds":60.,"toleranceSeconds":0.001,
+        "searchMode":"fixed","constraints":[{"type":"lighting","endpoint":"from","condition":"penumbra"}]});
+    load_naif_kernel(&mut e, "de440s.bsp");
+    assert!(e.execute("access.compute", &p).is_err());
+    load_naif_kernel(&mut e, "naif0012.tls");
+    let answer = e.execute("access.compute", &p).unwrap();
+    let g = &answer["stateContext"]["access"]["geometry"]["lighting"];
+    assert_eq!(g["spkSha256"], model::SPK_SHA256);
+    assert_eq!(g["lskSha256"], model::LSK_SHA256);
+    let windows = answer["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 2);
+    // At lat=lon=0 the local upward normal is the fixed X axis. A solar
+    // limb touches the plane exactly when its centre is one radius away.
+    let scene = e.require_scenario().unwrap();
+    let solar = e.verified_solar_source().unwrap();
+    for row in windows {
+        for key in ["startMinutes", "endMinutes"] {
+            let t = scene.time_at(row[key].as_f64().unwrap()).unwrap();
+            let sun = solar.positions(t, false).unwrap().0;
+            let fixed = scene.earth_rotation().transform_at(Frame::Icrf, Frame::Ecef, sun, t, |t| scene.eop_at(t)).unwrap();
+            let distance = (fixed.x - stkcraft_math::WGS84_A_KM).abs();
+            // 1 ms times an upper bound of 12,000 km/s on apparent motion.
+            assert!((distance - model::SUN_RADIUS_KM).abs() < 12.);
+        }
+    }
+    p["constraints"][0]["sunSource"] = json!("analyticPreview");
+    assert_ne!(e.execute("access.compute", &p).unwrap()["stateContext"], answer["stateContext"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lighting_constraint_project_round_trip_keeps_distinct_tracks_and_rejects_positional_arrays() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    engine.execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":120.})).unwrap();
+    let id = |name| engine.require_scenario().unwrap().object(name).unwrap().id();
+    let tracks: Vec<_> = ["penumbra", "umbraOrDirectSun"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| {
+            json!({
+        "fromId":id("ISS (ZARYA)"),"toId":id("GPS BIIR-5"),"swatch":i,"visible":true,
+        "filters":{"lighting":{"from":c,"to":"directSun","sunSource":"analyticPreview"}}})
+        })
+        .collect();
+    let mut params = json!({"view":{"name":"Day","tracks":tracks,"compact":false,"selected":0,"left":0.,"zoomPower":0}});
+    engine.execute("timeline.set", &params).unwrap();
+    let run = json!({"name":"Day","includeTransitions":true});
+    let data = engine.execute("timeline.compute", &run).unwrap();
+    let context = &data["tracks"][0]["stateContext"]["access"];
+    assert_eq!(context["constraints"][0]["endpoint"], "from");
+    assert_eq!(context["constraints"][1]["endpoint"], "to");
+    for invalid in [json!(["penumbra", "directSun", "analyticPreview"]), json!({}), json!({"from":"xx"}), json!({"from":"umbra","source":"preview"})]
+    {
+        params["view"]["tracks"][0]["filters"]["lighting"] = invalid;
+        assert!(engine.execute("timeline.set", &params).is_err());
+    }
+    let dir = temp_dir();
+    let file = json!({"path":dir.join("day.stkcraft")});
+    engine.execute("scenario.save", &file).unwrap();
+    let mut reopened = Engine::new();
+    reopened.execute("scenario.load", &file).unwrap();
+    assert_eq!(reopened.execute("timeline.compute", &run).unwrap(), data);
+    std::fs::remove_dir_all(dir).unwrap();
+}

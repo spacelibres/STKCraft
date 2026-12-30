@@ -16,10 +16,19 @@ pub(crate) fn access_constraint(value: &Value) -> Result<AccessConstraint, Engin
             .or_else(|| value.get("kind"))
             .and_then(Value::as_str)
             .ok_or_else(|| invalid_params("constraint: expected an object with type"))?;
+        // A second discriminator must not silently drop an illumination requirement.
+        if value.get("type").is_some() && value.get("kind").is_some()
+            || (kind != "lighting" && ["sunSource", "endpoint", "condition"].iter().any(|key| value.get(key).is_some()))
+        {
+            return Err(invalid_params("use a single constraint type and put lighting fields on a lighting constraint"));
+        }
         match kind.to_ascii_lowercase().as_str() {
             "minelevation" | "min_elevation" | "elevation" => {
                 Ok(AccessConstraint::MinElevationDeg(required_number(value, &["minElevationDeg", "minElevation", "value"])?))
             }
+            "lighting" => <stkcraft_access::LightingFilter as serde::Deserialize>::deserialize(value)
+                .map(AccessConstraint::Lighting)
+                .map_err(|_| invalid_params("lighting requires type, endpoint (from or to), condition and optional sunSource")),
             "rangerate" => {
                 let fields = value.as_object().ok_or_else(|| invalid_params("rangeRate: expected an object"))?;
                 if fields.contains_key("kind") && fields.contains_key("type")
@@ -142,7 +151,13 @@ pub(super) fn access_run(mission: &MissionSnapshot<'_>, params: &Value, start_mi
         let from = scenario.state_identity(&request.from, start_minutes)?;
         let to = scenario.state_identity(&request.to, start_minutes)?;
         let initial = state_context(mission.engine, Frame::Ecef, &from, Some(&to), scenario.time_at(stop_minutes)?)?;
-        let solution = solve_access_with_resolver(scenario, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes), mode)?;
+        let resolve = |name: &str, frame, minutes| mission.mission_state(name, frame, minutes);
+        let solution = match stkcraft_access::lighting_source(&request)? {
+            Some(SunSource::De440s) => {
+                stkcraft_access::solve_access_with_sun(scenario, &request, &resolve, mode, Some(mission.engine.verified_solar_source()?))?
+            }
+            _ => solve_access_with_resolver(scenario, &request, &resolve, mode)?,
+        };
         let context = access_context(mission.engine, &request, &solution, initial)?;
         Ok(AccessRun { request, windows: solution.windows, context })
     })();

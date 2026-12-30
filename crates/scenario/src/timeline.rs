@@ -3,6 +3,8 @@ use super::{ObjectInfo, Scenario, ScenarioError, validate_object_name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json};
+use stkcraft_modules::access::{AccessEndpoint, LightingFilter};
+pub use stkcraft_modules::access::{LightingCondition, SunSource};
 use stkcraft_trace::function_result;
 
 pub const MAX_VIEWS: usize = 16;
@@ -118,6 +120,26 @@ pub struct TimelineTrack {
     pub swatch: usize,
 }
 
+/// The two directed endpoints share a single, explicit solar model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TrackLighting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<LightingCondition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<LightingCondition>,
+    #[serde(default)]
+    pub sun_source: SunSource,
+}
+
+// MapAccessDeserializer passes a map to its target. Deserialize the inner
+// struct first so the missing-field default is the only inactive form.
+fn named_lighting<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TrackLighting>, D::Error> {
+    let result = named_fields::<_, TrackLighting>(d).map(Some);
+    function_result("scenario::timeline::named_lighting", || json!({"input":{"map":true},"output":result.as_ref().ok(),"error":result.is_err()}));
+    result
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackFilters {
@@ -139,6 +161,9 @@ pub struct TrackFilters {
     pub rect_half_angles_deg: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tracking: bool,
+    #[serde(default, deserialize_with = "named_lighting", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<TrackLighting>")]
+    pub lighting: Option<TrackLighting>,
 }
 
 /// Stable JSON for both the ordered timeline filters and the signed
@@ -193,6 +218,7 @@ impl TrackFilters {
     pub(super) fn valid(self) -> bool {
         let half = |a: &f64| (0.0..=180.0).contains(a);
         let valid = self.min_elevation_deg.is_none_or(|a| (-90.0..=90.0).contains(&a))
+            && self.lighting.is_none_or(|light| light.from.is_some() || light.to.is_some())
             && self.range_km.is_none_or(|[lo, hi]| lo >= 0.0 && lo <= hi && hi.is_finite())
             && self.min_range_rate_km_s.is_none_or(f64::is_finite)
             && self.max_range_rate_km_s.is_none_or(f64::is_finite)
@@ -225,6 +251,13 @@ impl TrackFilters {
         }
         if self.tracking {
             items.push(json!("tracking"));
+        }
+        if let Some(light) = self.lighting {
+            for (endpoint, value) in [(AccessEndpoint::From, light.from), (AccessEndpoint::To, light.to)] {
+                if let Some(condition) = value {
+                    items.push(json!(LightingFilter::new(endpoint, condition, light.sun_source)));
+                }
+            }
         }
         function_result("scenario::timeline::TrackFilters::constraints", || json!({"input":self,"output":{"count":items.len()}}));
         items

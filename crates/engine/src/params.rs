@@ -516,9 +516,11 @@ pub struct AccessCompute {
     #[schemars(with = "AccessSearchMode")]
     search_mode: Option<IgnoredAny>,
     /// Both endpoints enforce site masks and sensor fields of view. Additional constraints accept
-    /// "los", "tracking" or objects of type minElevation, range, rangeRate, los, cone, rect or tracking.
+    /// "los", "tracking" or objects of type minElevation, range, rangeRate, lighting, los, cone, rect or tracking.
     /// rangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.
     /// Elevation and pointing limits apply at the source. At most 64 additional constraints.
+    /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+    /// All lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.
     #[serde(default)]
     #[schemars(with = "Vec<Value>")]
     constraints: Option<IgnoredAny>,
@@ -610,6 +612,8 @@ macro_rules! report_parameters {
             #[schemars(with = "AccessSearchMode")]
             search_mode: Option<IgnoredAny>,
             /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
+            /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+            /// All lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.
             #[serde(default)]
             #[schemars(with = "Vec<Value>")]
             constraints: Option<IgnoredAny>,
@@ -1610,6 +1614,8 @@ pub struct ReportChart {
     #[schemars(with = "AccessSearchMode")]
     search_mode: Option<IgnoredAny>,
     /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
+    /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+    /// All lighting filters must use the same sunSource, de440s (default) or explicit analyticPreview.
     #[serde(default)]
     #[schemars(with = "Vec<Value>")]
     constraints: Option<IgnoredAny>,

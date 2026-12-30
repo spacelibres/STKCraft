@@ -31,6 +31,10 @@
 | :--- | :--- |
 | [![ISS 在三维轨道上的位置和当前日照时段](docs/screenshots/zh-lighting.png)](docs/screenshots/zh-lighting.png) | [![选中本影片段后，卫星标签和浮动时间轴指向同一时刻](docs/screenshots/web-lighting.png)](docs/screenshots/web-lighting.png) |
 
+**光照约束** 同一组 ISS → GPS 对象保存为三条轨道，从上到下分别筛选 ISS 日照、半影和本影。示例单独演示光照条件，未启用视线遮挡。
+
+[![浮动时间轴上同一对对象的三种光照条件与窗口](docs/screenshots/web-lighting-access.png)](docs/screenshots/web-lighting-access.png)
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |

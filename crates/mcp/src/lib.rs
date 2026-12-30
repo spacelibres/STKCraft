@@ -70,7 +70,7 @@ const MCP_TOOLS: &[(&str, &str)] = &[
     ("access.settings", "Change session access sampling step and event tolerance (TAI seconds). Recompute affected views."),
     (
         "access.compute",
-        "Compute access windows. Inspect stateContext.access.geometry, timing and search.completeness. Check search.evaluations against the grid, subdivisions and refinements. Compare lineOfSightTests with noncoincident probes times repeated los constraints. Verify ordered geometry.formulas and inputsSha256 against the built-in registry. Event tai.radiusNs is conditional on a crossing in the bracket and null at clips. Signed rangeRate bounds use km/s, positive when receding.",
+        "Compute access windows. Inspect stateContext.access.geometry, timing and search.completeness. Check search.evaluations against the grid, subdivisions and refinements. Compare lineOfSightTests with noncoincident probes times repeated los constraints. Verify ordered geometry.formulas and inputsSha256 against the built-in registry. Event tai.radiusNs is conditional on a crossing in the bracket and null at clips. Signed rangeRate bounds use km/s, positive when receding. Lighting needs endpoint from or to and a phase condition. Use verified de440s unless analyticPreview is explicitly requested. Inspect geometry.lighting and lightingTests.",
     ),
     ("timeline.set", "Create or replace an entire named timeline view in memory. Inspect timeline.list first. One to eight ordered tracks."),
     ("timeline.remove", "Delete a named timeline view in memory. Does not delete objects or save the project."),
@@ -613,6 +613,27 @@ mod tests {
     #[derive(Default)]
     struct Capture(Mutex<Vec<Value>>);
 
+    #[test]
+    fn lighting_constraint_read_only_call_preserves_source_and_refuses_silent_fallback() {
+        use serde_json::json;
+        let mut e = Engine::new();
+        e.execute("scenario.sample", &Value::Null).unwrap();
+        let init = json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":MCP_CURRENT}});
+        let mut call = json!({"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"name":"access.compute",
+            "arguments":{"from":"ISS (ZARYA)","to":"GPS BIIR-5","startMinutes":0.,"stopMinutes":1.,
+            "constraints":[{"type":"lighting","endpoint":"to","condition":"umbraOrDirectSun"}]}}});
+        let default = call.clone();
+        call["id"] = json!(3);
+        call["params"]["arguments"]["constraints"][0]["sunSource"] = json!("analyticPreview");
+        let mut out = Vec::new();
+        assert_eq!(serve(&mut e, Access::ReadOnly, format!("{init}\n{default}\n{call}\n").as_bytes(), &mut out).unwrap(), 3);
+        let replies: Vec<Value> = serde_json::Deserializer::from_slice(&out).into_iter().collect::<Result<_, _>>().unwrap();
+        assert_eq!(replies[1]["result"]["isError"], true);
+        let evidence = &replies[2]["result"]["structuredContent"]["stateContext"]["access"];
+        assert_eq!(evidence["geometry"]["lighting"]["sunSource"], "analyticPreview");
+        assert_eq!(evidence["constraints"], call["params"]["arguments"]["constraints"]);
+    }
+
     impl stkcraft_trace::Sink for Capture {
         fn debug_enabled(&self) -> bool {
             true
@@ -715,7 +736,9 @@ mod tests {
             assert!(tools.iter().all(|t| t["name"] != name));
             assert!(writable.iter().any(|t| t["name"] == name && t["annotations"]["readOnlyHint"] == false));
         }
-        for key in ["minKmS", "maxKmS", "minRangeRateKmS", "maxRangeRateKmS", "rangeRatePositive"] {
+        for key in
+            ["minKmS", "maxKmS", "minRangeRateKmS", "maxRangeRateKmS", "rangeRatePositive", "sunSource", "penumbraOrDirectSun", "umbraOrDirectSun"]
+        {
             assert!(body.contains(key));
         }
         let sensor = engine.execute("knowledge.skill", &serde_json::json!({"id":"skill.sensor"})).unwrap();

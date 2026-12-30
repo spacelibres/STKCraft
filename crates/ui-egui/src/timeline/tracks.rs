@@ -574,7 +574,20 @@ pub(super) fn tracks(
                 if narrow_pair && let Some(layer) = row.pin.and_then(|i| layers.rows.get(i)) {
                     text.push_str(&format!("\n{} → {}", layer.run.overlay.from, layer.run.overlay.to));
                 }
-                for filter in row.constraints.iter().take(7) {
+                if let Some(light) = row.filters.lighting {
+                    for (key, condition) in [("From", light.from), ("To", light.to)] {
+                        if let Some(value) = condition {
+                            let phases = value.caption([lang.t("Sunlight"), lang.t("Penumbra"), lang.t("Umbra")]);
+                            text.push_str(&format!("\n{} · {phases}", lang.t(key)));
+                        }
+                    }
+                    text.push('\n');
+                    text.push_str(match light.sun_source {
+                        stkcraft_engine::SunSource::De440s => "DE440s + LSK",
+                        stkcraft_engine::SunSource::AnalyticPreview => lang.t("Low precision lighting preview"),
+                    });
+                }
+                for filter in row.constraints.iter().take(9).filter(|f| f.get("type").and_then(serde_json::Value::as_str) != Some("lighting")) {
                     text.push('\n');
                     text.push_str(&filter.to_string());
                 }

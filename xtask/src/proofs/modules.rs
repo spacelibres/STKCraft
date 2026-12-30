@@ -1,6 +1,7 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 17] = [
+pub(super) const AUDITS: [(&str, &str); 18] = [
     (stkcraft_modules::propagation::lunisolar::LIGHTING_LEMMA, EARTH_LIGHTING),
+    (stkcraft_modules::access::LIGHTING_ACCESS_LEMMA, LIGHTING_ACCESS),
     ("Stkcraft.module_orbit_residual", ORBIT_RESIDUAL),
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
@@ -38,6 +39,39 @@ theorem earth_lighting (a b c : ℝ) (ha : 0 < a) :
   · rintro ⟨h, k⟩
     linarith
   · intro h
+    constructor <;> linarith
+
+end Stkcraft
+";
+
+// The local horizon is the zero of the signed clearance. The three
+// two-phase choices are exact complements only with consistent contacts.
+const LIGHTING_ACCESS: &str = r"
+namespace Stkcraft
+
+theorem lighting_access (a h b : ℝ) (ha : 0 < a) :
+    (a + b ≤ b + h ↔ a ≤ h) ∧
+    (a + (b + h) ≤ b ↔ h ≤ -a) ∧
+    ((-a < h ∧ h < a) ∨ a ≤ h ↔ ¬ h ≤ -a) ∧
+    ((-a < h ∧ h < a) ∨ h ≤ -a ↔ ¬ a ≤ h) ∧
+    (h ≤ -a ∨ a ≤ h ↔ ¬ (-a < h ∧ h < a)) ∧
+    (h = 0 → -a < h ∧ h < a) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · constructor <;> intro t <;> linarith
+  · constructor <;> intro t <;> linarith
+  · constructor
+    · rintro (⟨hl, _⟩ | hr) he <;> linarith
+    · intro t
+      exact (lt_or_ge h a).imp_left (fun u => ⟨lt_of_not_ge t, u⟩)
+  · constructor
+    · rintro (⟨_, hr⟩ | hl) he <;> linarith
+    · intro t
+      exact (lt_or_ge (-a) h).imp_left (fun u => ⟨u, lt_of_not_ge t⟩)
+  · constructor
+    · rintro (hl | hr) ⟨t, u⟩ <;> linarith
+    · intro t
+      exact or_iff_not_imp_left.mpr (fun u => le_of_not_gt (fun v => t ⟨lt_of_not_ge u, v⟩))
+  · intro t
     constructor <;> linarith
 
 end Stkcraft

@@ -123,6 +123,8 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
         let pair = |x: bool, y: bool| u64::from(x) + u64::from(y);
         let stations = pair(from.station, to.station);
         let inverses = 2 - stations + pair(from.tracking_satellite, to.tracking_satellite);
+        let mut source = None;
+        let (mut at_from, mut at_to) = (false, false);
         let mut los = 0;
         let mut rates = false;
         let mut cones = 0;
@@ -133,6 +135,19 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 Some("sensorFov" | "tracking") => {}
                 Some(_) => return None,
                 None => match c.get("type")?.as_str()? {
+                    "lighting" => {
+                        use stkcraft_modules::access::{AccessEndpoint, LightingFilter};
+                        let filter = LightingFilter::deserialize(c).ok()?;
+                        // Replay only canonical records, including the actual solar choice.
+                        if json!(filter) != *c || source.is_some_and(|s| s != filter.sun_source) {
+                            return None;
+                        }
+                        source = Some(filter.sun_source);
+                        match filter.endpoint {
+                            AccessEndpoint::From => at_from = true,
+                            AccessEndpoint::To => at_to = true,
+                        }
+                    }
                     "rangeRate" => rates = true,
                     "cone" => cones += 1,
                     "rect" => rects += 1,
@@ -141,7 +156,10 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 },
             }
         }
-        if g.satellite_inverses != n * inverses
+        if g.lighting_tests != n * pair(at_from, at_to)
+            || geometry.get("lighting") != source.map(stkcraft_modules::access::lighting_contract).as_ref()
+            || (source.is_none() && geometry.get("lightingTests").is_some())
+            || g.satellite_inverses != n * inverses
             || g.nadir != n * pair(from.nadir, to.nadir)
             || g.local_elevations != rays * (1 + u64::from(to.station))
             || g.station_rates != if mode == SearchMode::Adaptive { rays * stations } else { 0 }

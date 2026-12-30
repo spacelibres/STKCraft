@@ -112,6 +112,17 @@ fn boundary(lang: Language, run: &AccessRun, index: usize, start: bool) -> Strin
                         "minElevation" => "min elevation",
                         "range" => "range",
                         "rangeRate" => "Range rate",
+                        "lighting" => {
+                            let end = match c.get("endpoint")?.as_str()? {
+                                "from" => lang.t("From"),
+                                "to" => lang.t("To"),
+                                _ => return None,
+                            };
+                            let phase = serde_json::from_value::<stkcraft_scenario::timeline::LightingCondition>(c.get("condition")?.clone()).ok()?;
+                            let caption = phase.caption([lang.t("Sunlight"), lang.t("Penumbra"), lang.t("Umbra")]);
+                            reasons.push(format!("{end} · {caption} #{i}"));
+                            continue;
+                        }
                         "los" => "line of sight (Earth occultation)",
                         "cone" => "cone",
                         "rect" => "rect",

@@ -9,15 +9,7 @@ use stkcraft_modules::propagation::lunisolar as model;
 use stkcraft_report::lighting::{LightingTable, table};
 use stkcraft_trace::function_result;
 
-/// Explicit solar ephemeris selection. A failed DE440s lookup never falls
-/// through to the low precision analytic preview.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum SunSource {
-    #[default]
-    De440s,
-    AnalyticPreview,
-}
+pub use stkcraft_modules::access::SunSource;
 
 #[derive(Debug)]
 pub struct LightingTimes {
