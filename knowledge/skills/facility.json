@@ -250,6 +250,14 @@
     {
       "id": "access.aer.localRates",
       "role": "access"
+    },
+    {
+      "id": "frames.rotation.orbital",
+      "role": "object.relative with a satellite primary"
+    },
+    {
+      "id": "num.difference.sampled",
+      "role": "sampled rotating rates"
     }
   ],
   "docs": [
@@ -258,5 +266,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "aa339adf8311"
+  "contentHash": "7f2415d26fb3"
 }

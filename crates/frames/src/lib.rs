@@ -8,6 +8,7 @@
 mod cio;
 pub use cio::{CIO_MODEL, CIO_TABLES, CioOrientation, EQUINOX_MODEL, EarthAttitude, EarthRotation, IersCio, MAX_CIO_TABLE_BYTES};
 mod finals;
+pub mod orbital;
 mod sensor;
 pub use finals::{EopSample, EopSpan, Finals2000A, MAX_FINALS_BYTES};
 pub use sensor::{NADIR_AXES_MODEL, SENSOR_AXES_MODEL, SensorAxes};

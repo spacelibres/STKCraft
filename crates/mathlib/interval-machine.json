@@ -11,7 +11,7 @@
   "definitions": "namespace Stkcraft\n\ndef intervalAbsDiff (stop start : ℤ) : ℤ :=\n  let m : ℤ := 2^128\n  if start < stop then (stop % m - start % m) % m\n  else (start % m - stop % m) % m\n\ndef intervalCheckedAdd (total width : ℤ) : Option ℤ :=\n  let low := (total + width) % (2^128)\n  if low < total then none else some low\n\ndef intervalMachine (total start stop : ℤ) : Option (ℤ × ℤ) :=\n  let width := intervalAbsDiff stop start\n  if start < stop then (intervalCheckedAdd total width).map (fun sum => (width, sum))\n  else none",
   "endpointType": "i128",
   "formulaId": "access.interval.accumulate",
-  "formulaInputsSha256": "e9423a84ccd94e1018e25cc84bf59acd7cfc9a8e6266191350f479b190030e20",
+  "formulaInputsSha256": "d16ac4bd8b1e10293e4249a20a638b13cf20242620b7d1bc4e70c7846e4ff7e4",
   "leanVersion": "4.7.0",
   "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
   "modelStatus": "proved",

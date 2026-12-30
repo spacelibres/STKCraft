@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.140] - 2026-12-30
+
+### Changes
+
+- P2eq · 2026-12-30 · G2 / F2 / H4 · Add primary RIC and NTC coordinates, projected inertial velocity differences and sampled rates on the actual TAI grid to `object.relative`.
+
+### Migration
+
+- P2eq · Opt in with `orbitalFrames: true` in the local read-only command. Keep the project format, default results and authorized tool set unchanged.
+
+### Validation
+
+- P2eq · Reproduce rejection of the new field. MathLib4 0.1.16 checks the planar rotation and unequal-step secants. Pin 50 scoped claims. All 91 CLI checks passed including normally ignored cases.
+
+### Limitations
+
+- P2eq · Analytic rotating-frame rates are unavailable. Sampling error, finite precision and STK comparison remain open.
+
 ## [0.1.139] - 2026-12-30
 
 ### Changes

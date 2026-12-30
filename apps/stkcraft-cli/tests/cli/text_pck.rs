@@ -4,6 +4,95 @@ use sha2::{Digest, Sha256};
 
 #[test]
 #[ignore = "requires the pinned ISS OEM and IERS daily data"]
+fn orbital_oem_axes_and_rates_match_independent_inertial_states() {
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    let project = temp_path("orbital-oem.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let args = ["--project", project.to_str().unwrap(), "--eop-file", &file, "--read-only"];
+    let times: Vec<_> = (0..64).map(|i| f64::from(i) / 2.).collect();
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |[x, y, z]: [f64; 3], [u, v, w]: [f64; 3]| [y * w - z * v, z * u - x * w, x * v - y * u];
+    let unit = |x: [f64; 3]| x.map(|q| q / dot(x, x).sqrt());
+    let mut worst = [0.0_f64; 4];
+    for site in ["YARL", "GODL", "GRZL"] {
+        let calls = query(
+            &args,
+            &[
+                call(1, "object.relative", json!({"from":"Cubic","to":site,"timesMinutes":times,"orbitalFrames":true})),
+                call(2, "object.relative", json!({"from":site,"to":"Cubic","orbitalFrames":true})),
+                call(3, "object.relative", json!({"from":"Nodes","to":site,"timesMinutes":[0.,1.25],"orbitalFrames":true})),
+            ],
+        );
+        for rejected in &calls[2..] {
+            assert!(rejected.get("error").is_some() || rejected["result"]["isError"] == true);
+            assert!(rejected.pointer("/result/structuredContent/samples").is_none());
+        }
+        let output = &calls[1]["result"]["structuredContent"];
+        let rows = output["samples"].as_array().unwrap();
+        assert_eq!(rows.len(), times.len());
+        let mut controls = Vec::new();
+        for (row, t) in rows.iter().zip(&times) {
+            let mut at = |name| {
+                let state = engine.execute("object.state", &json!({"name":name,"minutes":t,"frame":"icrf"})).unwrap();
+                assert_eq!(state["epochTai"], row["epochTai"]);
+                let xyz = |keys: [&str; 3]| keys.map(|key| state[key].as_f64().unwrap());
+                (xyz(["x", "y", "z"]), xyz(["vx", "vy", "vz"]))
+            };
+            let (r, v) = at("Cubic");
+            let (p, w) = at(site);
+            let dp = [0, 1, 2].map(|i| p[i] - r[i]);
+            let dv = [0, 1, 2].map(|i| w[i] - v[i]);
+            // Use the raw angular momentum and T cross C directly.
+            let c = unit(cross(r, v));
+            let axes = [[unit(r), unit(cross(c, r)), c], [unit(cross(v, c)), unit(v), c]];
+            let coords = axes.map(|basis| basis.map(|axis| dot(axis, dp)));
+            let orbital = &row["orbital"];
+            for (j, key) in ["ric", "ntc"].into_iter().enumerate() {
+                for k in 0..3 {
+                    let cell = |field: &str| orbital[key][field][k].as_f64().unwrap();
+                    worst[0] = worst[0].max((cell("positionKm") - coords[j][k]).abs());
+                    worst[1] = worst[1].max((cell("inertialVelocityDiffKmS") - dot(axes[j][k], dv)).abs());
+                }
+            }
+            let reference = coords[0][1] / dot(v, v).sqrt();
+            worst[2] = worst[2].max((orbital["timeDifferenceS"].as_f64().unwrap() - reference).abs());
+            controls.push((coords, dot(dp, dp).sqrt(), dot(dp, dv) / dot(dp, dp).sqrt()));
+        }
+        for (idx, row) in rows.iter().enumerate() {
+            let rates = &row["orbital"]["sampledRates"];
+            let (lo, hi) = (idx.saturating_sub(1), (idx + 1).min(rows.len() - 1));
+            let dt = (times[hi] - times[lo]) * 60.;
+            let expected_speed = [0, 1, 2].map(|k| (controls[hi].0[0][k] - controls[lo].0[0][k]) / dt);
+            for (j, key) in ["ricKmS", "ntcKmS"].into_iter().enumerate() {
+                for k in 0..3 {
+                    let derivative = (controls[hi].0[j][k] - controls[lo].0[j][k]) / dt;
+                    worst[3] = worst[3].max((rates[key][k].as_f64().unwrap() - derivative).abs());
+                }
+            }
+            for (key, reference) in [
+                ("rangeRateKmS", (controls[hi].1 - controls[lo].1) / dt),
+                ("rangeRateDotKmS2", (controls[hi].2 - controls[lo].2) / dt),
+                ("speedRelativeToRicKmS", dot(expected_speed, expected_speed).sqrt()),
+            ] {
+                assert!((rates[key].as_f64().unwrap() - reference).abs() < 2e-12, "{site} {idx} {key}");
+            }
+        }
+    }
+    eprintln!("ORBITAL_ISS samples=192 max_abs_km_km_s_s_km_s={worst:?}");
+    for (actual, limit) in worst.into_iter().zip([2e-11, 2e-14, 4e-12, 2e-12]) {
+        assert!(actual < limit, "{actual:e}");
+    }
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned ISS OEM and IERS daily data"]
 fn relative_oem_three_site_projection_and_saved_mcp_replay() {
     let (mut engine, _) = iss_saved_view();
     let file = std::env::var("STKCRAFT_IERS_A").unwrap();
@@ -79,11 +168,17 @@ fn relative_project_uses_common_states_without_kernel_or_write_access() {
         &[
             call(1, "object.relative", json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5"})),
             call(2, "object.relative", json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","frame":"ecef"})),
+            call(3, "object.relative", json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","timesMinutes":[0.,1.],"orbitalFrames":true})),
         ],
     );
     let out = &rows[1]["result"]["structuredContent"];
     assert_eq!(out["samples"].as_array().unwrap().len(), 1);
     assert_eq!(out["rangeRateFormula"], "access.range.rate");
+    assert!(out["samples"][0].get("orbital").is_none());
+    let result = &rows[3]["result"]["structuredContent"];
+    assert_eq!(result["orbitalFrames"]["projectionFormula"], "frames.rotation.orbital");
+    assert_eq!(result["samples"][0]["orbital"]["sampledRates"]["nextStepS"], 60.);
+    assert_eq!(result["samples"][1]["orbital"]["sampledRates"]["method"], "backward");
     assert!(rows[2].get("result").is_none());
     assert_eq!(std::fs::read(&project).unwrap(), saved);
     std::fs::remove_file(project).unwrap();

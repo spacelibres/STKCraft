@@ -8,9 +8,12 @@ fn docs(title: &str, path: &str) -> DocRef {
     DocRef::new(title, path)
 }
 
+/// Both roles are discoverable here. Only a satellite can define orbital axes.
+pub const RELATIVE_ENDPOINTS: [&str; 4] = ["Satellite", "Facility", "Target", "Sensor"];
+
 /// The fixed 12 V0.1.0 object definitions, in catalog order.
 pub fn default_objects() -> Vec<ObjectDefinition> {
-    let objects = vec![
+    let mut objects = vec![
         ObjectDefinition::new("Scenario", "Scenario", ObjectStatus::Available)
             .with_properties([
                 Property::new("name", "string", "Scenario name"),
@@ -232,10 +235,31 @@ pub fn default_objects() -> Vec<ObjectDefinition> {
             ])
             .with_docs([docs("架构", "docs/architecture.md")]),
     ];
+    for object in &mut objects {
+        if RELATIVE_ENDPOINTS.contains(&object.object_type.as_str()) {
+            object.formulas.extend([
+                FormulaRef::new("frames.rotation.orbital", "object.relative with a satellite primary"),
+                FormulaRef::new("num.difference.sampled", "sampled rotating rates"),
+            ]);
+        }
+    }
     stkcraft_trace::function_result("knowledge::objects::default_objects", || {
         serde_json::json!({
             "input":{"catalog":"builtin"},"output":{"objects":objects.len(),"formula_refs":objects.iter().map(|o|o.formulas.len()).sum::<usize>()}
         })
     });
     objects
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn orbital_formula_references_follow_the_relative_endpoint_list() {
+        for obj in super::default_objects() {
+            let expected = usize::from(super::RELATIVE_ENDPOINTS.contains(&obj.object_type.as_str()));
+            for id in ["frames.rotation.orbital", "num.difference.sampled"] {
+                assert_eq!(obj.formulas.iter().filter(|f| f.id == id).count(), expected);
+            }
+        }
+    }
 }

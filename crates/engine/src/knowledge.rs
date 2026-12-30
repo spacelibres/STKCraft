@@ -64,7 +64,7 @@ fn command_namespace(id: &str) -> String {
 
 fn command_applies_to(id: &str) -> Vec<String> {
     let names: Vec<&str> = match id {
-        "object.relative" => vec!["Satellite", "Facility", "Target", "Sensor"],
+        "object.relative" => stkcraft_knowledge::objects::RELATIVE_ENDPOINTS.to_vec(),
         "object.create.satellite" | "object.elements" => vec!["Satellite"],
         "object.create.facility" | "facility.set" => vec!["Facility"],
         "object.create.target" | "target.set" => vec!["Target"],

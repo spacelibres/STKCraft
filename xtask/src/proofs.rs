@@ -325,6 +325,10 @@ fn expected(root: &Path, library: &bundle::Sources) -> Result<Vec<ScopedProof>> 
                 hash.update(geometry.as_bytes());
                 hash.update(source(root, "crates/modules/src/horizontal.rs")?);
             }
+            // RIC reuses the nadir axis conditioning and cross-product signs.
+            if id == "frames.rotation.orbital" {
+                hash.update(source(root, "crates/mathlib/src/formulas/sensor.rs")?);
+            }
             // Both orientation and the element transform use the shared Mat3 / Quat primitives.
             if id.starts_with("frames.") || id == "orbit.twobody.elements" {
                 hash.update(source(root, "crates/math/src/lib.rs")?);

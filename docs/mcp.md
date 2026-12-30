@@ -18,6 +18,18 @@
 
 对照 [STK 相对运动](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm)的几何量。相对位置用 km，速度及距离变化率用 km/s，远离为正。赤经从 +X 朝 +Y 量取，赤纬相对 XY 平面，单位 rad。角速度用 rad/s。速度投影可能和传播轨迹差分不一致。极轴处赤经和两项角速度均为空。不修正光时、折射、光行差，不判定可见性。受限账户工程不开放此工具。
 
+### 主星轨道坐标
+
+```json
+{"from":"ISS (ZARYA)","to":"GPS BIIR-5","orbitalFrames":true,"timesMinutes":[0,1,3]}
+```
+
+指定地球卫星为 `from`。在请求的每个历元，以主星地心位置、惯性速度构造正交基。径向 R 指向外，法向 C 沿位置叉乘速度，顺轨 I 为 C 叉乘 R。切向 T 沿速度，外法向 N 为 T 叉乘 C。主星静止、近径向或任一步未解算时整批拒绝。
+
+- `orbital.ric` 和 `orbital.ntc` 中的 `positionKm` 与 `inertialVelocityDiffKmS` 是同一相对位置和惯性速度差的投影。轴序见响应的 `orbitalFrames`。`timeDifferenceS` 等于顺轨位移除以主星惯性速率，保留正负号。
+- `orbital.sampledRates` 使用输入网格实际的 TAI 间隔，单位秒。内点使用不等步长二次插值的中心导数，端点使用相邻两点的差商。单点返回 null。`ricKmS`、`ntcKmS` 对逐时刻坐标求差，`speedRelativeToRicKmS` 取前者的长度。
+- `sampledRates.rangeRateKmS` 对距离求差，`rangeRateDotKmS2` 对外层速度投影 `rangeRateKmS` 求差。数值结果依赖采样间距和输入模型。未推断瞬时解析旋转系速度。
+
 ## object.elements
 
 对照 [STK 的经典根数数据提供器](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm)。原生宿主先通过 `kernel.bind_gm` 绑定已知来源、摘要和尺度的 `BODY399_GM`，再保存工程。仅在受信任的本地工程上用 `stkcraft-cli mcp --read-only --project <file>`。选定修订的受限工程会话未开放此命令。工具不会接收路径或手填 GM。

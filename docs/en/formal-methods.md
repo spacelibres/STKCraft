@@ -4,6 +4,10 @@
 
 STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4), `stkcraft-formal`). mathlib4 is a formal mathematics library, not a numerical library, and has no runtime directly callable from Rust — embedding it as a "math dependency" would bring a GB-scale toolchain, minute-scale builds and an uncontrollable runtime, so it is used only as a **development-time proof layer**.
 
+## P2eq
+
+In the [pinned source](https://github.com/spacelibres/STKCraft-MathLib4/blob/98e4d3a6730adff2608dee5c23701f6da65f6e12/formal/Stkcraft/Scientific.lean), `Stkcraft.orbital_ntc` assumes an orthonormal RIC frame. For unit velocity components u,v along R,I with v positive, the normal and tangential components are vR−uI and uR+vI. The in-plane rotation preserves length and has an inverse. For positive steps l,r and a quadratic, `Stkcraft.sampled_secants` proves that weighting the two secants by r/(l+r) and l/(l+r) gives the center derivative. Orbital sampling error, the nearly radial limit and binary64 correspondence remain open.
+
 ## P2ep
 
 [Relative.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e80045bb2a6e006dc37e64057717f832daa65de6/formal/GeoCalc/Relative.lean) differentiates the squared range in a shared inertial basis for differentiable states at nonzero separation. Seven theorems include both axial signs, reversal, local angular projections and squared speed decomposition. Compare `providerPins.formal.relativeSha256` with `modules.formal.relative.sourceSha256`. The proof does not identify a propagator's output velocity with the derivative of its sampled position or certify floating-point results.
@@ -16,7 +20,7 @@ STKCraft's mathematics has two layers: **runtime numerical implementations** (pu
 
 ## Evidence contract
 
-The project requires mathematical justification and explicit proof obligations for every scientific algorithm. **The registry covers 48 scoped propositions and six individual Kepler outputs. Zero complete Rust algorithms have a refinement proof.** The denominator for project-wide coverage is unknown. Passing a build, finding an article, or observing agreement with an example cannot authorize a stronger claim.
+The project requires mathematical justification and explicit proof obligations for every scientific algorithm. **The registry covers 50 scoped propositions and six individual Kepler outputs. Zero complete Rust algorithms have a refinement proof.** The denominator for project-wide coverage is unknown. Passing a build, finding an article, or observing agreement with an example cannot authorize a stronger claim.
 
 1. Register a stable formula ID and a real Rust entry point. Specify the published model, units, frames, time scale, coefficient normalization, assumptions, failures and use sites. Resolve references at the call site before claiming that a command uses a particular implementation.
 2. State the precise mathematical proposition in [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/Stkcraft/Scientific.lean) with its formula ID, scope and outstanding obligations. `Basic.lean` supplies shared definitions. A proof over the reals only applies under its hypotheses. Each theorem has one registry owner.
@@ -31,7 +35,7 @@ P2en uses the GeoCalc standalone profile in [REVIEW-042](https://github.com/spac
 
 P2ei uses the same `ck_scan_miss` and `ck_scan_priority` below for two separate searches. In each, the list is ordered from highest to lowest priority. A missing name is the only miss. A value with its source or a terminal validation error is a resolved reply. For each of two files, assign each of GM and RADII one of five states. The Rust test `text_pck_checks_all_two_source_definition_combinations` checks all 625 combinations against a low-to-high overwrite oracle. This tests the mapping without proving parsing, arithmetic, units, floating-point correspondence or physical accuracy.
 
-[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/PckConstants.lean) has SHA-256 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`. P2ek pins these results separately. The proof status of the 48 registered formulas is unchanged.
+[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/PckConstants.lean) has SHA-256 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`. P2ek pins these results separately. The proof status of the 50 registered formulas is unchanged.
 
 - `pck_gm` and `pck_radii` characterize positivity of one decoded GM and three decoded axes. `pck_wrong_arity` and `pck_not_positive` exclude incorrect counts and nonpositive elements. The reader must check finiteness.
 - `pck_distance` scales absolute error by a common positive denominator. On a strictly increasing grid, `pck_nearest` derives global nearestness for an interior point from comparisons with both immediate neighbors. `pck_even_neighbor` distinguishes the parity of consecutive natural numbers. The finite-grid result below treats endpoints separately. Decimal conversion still requires independent verification.
@@ -70,13 +74,13 @@ For 48 CK5 cases, two sets of positive normal binary64 inputs each occur 24 time
 
 [Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Quaternion.lean) covers the scaled squared norm, normalized products, Gram matrix, determinant, a common scale in the angular rate expression and the signed family `(t, −t, t, −t)` for nonzero real t. The seven claims use exact real arithmetic. They give no error bound for binary64 operations, derivative samples, interpolation or the Rust implementation.
 
-`cargo xtask mathlib` checks the independent source SHA-256 against `modules.formal.quaternionScale`. Run `cargo xtask lean` to check the source before and after execution, theorem order and axioms. A CK layout report cannot replace this report. Neither changes the 48 formula claims.
+`cargo xtask mathlib` checks the independent source SHA-256 against `modules.formal.quaternionScale`. Run `cargo xtask lean` to check the source before and after execution, theorem order and axioms. A CK layout report cannot replace this report. Neither changes the 50 formula claims.
 
 ### Integer DAF and CK layouts
 
 The [separate MathLib4 input](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/CkLayout.lean) assumes integer controls. Seven statements cover record addressing, directory groups, fixed-width sample bounds, total extent, CK2 count recovery and the CK6 mini-segment directory and selected range.
 
-`cargo xtask mathlib` checks the source SHA-256. Run `cargo xtask lean` to recompile it and audit every axiom report in the order given by `modules.formal.ckLayout.theorems`. Even when another formula bundle is supplied, only the CK source from the reviewed Git revision is compiled. The formula bundle still contains 48 claims. Floating-point decoding, Rust execution and pointing accuracy remain outside the proof.
+`cargo xtask mathlib` checks the source SHA-256. Run `cargo xtask lean` to recompile it and audit every axiom report in the order given by `modules.formal.ckLayout.theorems`. Even when another formula bundle is supplied, only the CK source from the reviewed Git revision is compiled. The formula bundle still contains 50 claims. Floating-point decoding, Rust execution and pointing accuracy remain outside the proof.
 
 ### Toolchain and inputs
 
@@ -96,7 +100,7 @@ The signed coefficient includes the leading unit for normals only. The base is t
 
 ## Remaining inventory
 
-The Rust syntax check covers top-level public free functions in the flat formula modules. Excluding catalog builders, 48 functions are registered. The check fails on any public formula without a binding. A changed set requires explicit review. Macros, private routines, methods and other crates require further analysis.
+The Rust syntax check covers top-level public free functions in the flat formula modules. Excluding catalog builders, 50 functions are registered. The check fails on any public formula without a binding. A changed set requires explicit review. Macros, private routines, methods and other crates require further analysis.
 
 | Area to audit | Proof obligations outside the registered statements |
 |---|---|

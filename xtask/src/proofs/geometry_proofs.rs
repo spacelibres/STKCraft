@@ -1,5 +1,5 @@
 //! Independently pinned geometry mathematics. None of these inputs belongs to the
-//! 48 formula claims. The CLI never discovers Lean files from user paths.
+//! 50 formula claims. The CLI never discovers Lean files from user paths.
 use super::{ALLOWED_AXIOMS, Context, Digest, Result, Sha256, ensure};
 use stkcraft_modules::formal;
 

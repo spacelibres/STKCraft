@@ -58,9 +58,14 @@ pub(crate) fn cmd_object_relative(engine: &mut Engine, params: &Value) -> Result
         if a == b {
             return Err(invalid_params("distinct objects required"));
         }
+        let orbital = optional_bool(params, "orbitalFrames", false)?;
+        if orbital && !matches!(scene.object(from),Some(ObjectRef::Satellite(s)) if s.body == BodyId::Earth) {
+            return Err(invalid_params("orbitalFrames requires an Earth satellite as the primary"));
+        }
         let (frame, epochs) = inertial_grid(engine, params)?;
         let mission = engine.mission_snapshot();
         let mut samples = Vec::with_capacity(epochs.len());
+        let mut projections = Vec::new();
         for (minutes, tai) in epochs {
             let endpoint = |name: &str, id: u32| -> Result<_, EngineError> {
                 let state = mission.mission_state(name, frame, minutes)?;
@@ -83,6 +88,18 @@ pub(crate) fn cmd_object_relative(engine: &mut Engine, params: &Value) -> Result
             // Use the same signed projection as access constraints, including at the poles.
             let rate = stkcraft_mathlib::formulas::access::range_rate(state.position_km, state.velocity_km_s)
                 .ok_or_else(|| invalid_params("invalid range rate"))?;
+            if orbital {
+                let projection = stkcraft_frames::orbital::Sample::project(
+                    frame,
+                    tai,
+                    (observer.position, observer.velocity),
+                    (state.position_km, state.velocity_km_s),
+                    state.range_km,
+                    rate,
+                )
+                .ok_or_else(|| invalid_params("undefined primary orbital frame"))?;
+                projections.push(projection);
+            }
             let mut row = serde_json::to_value(state).map_err(|_| EngineError::AnalysisWorker)?;
             row["rangeRateKmS"] = json!(rate);
             row["minutes"] = json!(minutes);
@@ -90,14 +107,46 @@ pub(crate) fn cmd_object_relative(engine: &mut Engine, params: &Value) -> Result
             row["stateContext"] = context;
             samples.push(row);
         }
-        Ok(json!({"fromId":a,"toId":b,"frame":frame.as_str(),"originNaifId":399,"timeScale":"TAI","velocityTimeScale":"TAI",
+        // All epochs must resolve before emitting rates, including their
+        // neighboring coordinates. Never sample outside the supplied grid.
+        for (index, (row, p)) in samples.iter_mut().zip(&projections).enumerate() {
+            let pair =
+                |v: stkcraft_frames::orbital::Projection| json!({"positionKm":v.position_km,"inertialVelocityDiffKmS":v.inertial_velocity_diff_km_s});
+            let rates = if projections.len() > 1 {
+                let left = index.checked_sub(1).and_then(|j| projections.get(j));
+                let right = projections.get(index + 1);
+                let d = p.rates(left, right).ok_or_else(|| invalid_params("unrepresentable sampled orbital rates"))?;
+                let method = if left.is_none() {
+                    "forward"
+                } else if right.is_none() {
+                    "backward"
+                } else {
+                    "centered"
+                };
+                json!({"method":method,"previousStepS":d.previous_step_s,"nextStepS":d.next_step_s,
+                    "ricKmS":d.ric_km_s,"ntcKmS":d.ntc_km_s,"speedRelativeToRicKmS":d.ric_speed_km_s,
+                    "rangeRateKmS":d.range_km_s,"rangeRateDotKmS2":d.range_rate_km_s2})
+            } else {
+                Value::Null
+            };
+            row["orbital"] = json!({"ric":pair(p.ric),"ntc":pair(p.ntc),"primarySpeedKmS":p.primary_speed_km_s,
+                "timeDifferenceS":p.time_difference_s,"sampledRates":rates});
+        }
+        let mut out = json!({"fromId":a,"toId":b,"frame":frame.as_str(),"originNaifId":399,"timeScale":"TAI","velocityTimeScale":"TAI",
             "kind":"geometricRelative","direction":"toMinusFrom","correction":"none","rateModel":"instantaneousVelocityProjection",
             "rangeRateFormula":"access.range.rate","positiveRangeRate":"receding","samples":samples,
-            "proof":{"sourceSha256":modules::formal::RELATIVE_SHA256,"scope":"realRelativeIdentities","certified":false}}))
+            "proof":{"sourceSha256":modules::formal::RELATIVE_SHA256,"scope":"realRelativeIdentities","certified":false}});
+        if orbital {
+            out["orbitalFrames"] = json!({"primaryId":a,"ric":["radial","inTrack","crossTrack"],"ntc":["normal","tangential","crossTrack"],
+                "projectionFormula":"frames.rotation.orbital","sampledRateFormula":"num.difference.sampled",
+                "rateModel":"sampledRotatingCoordinates","interior":"nonuniformQuadratic","boundary":"secant",
+                "rangeRateDotSource":"instantaneousVelocityProjection","bundleSha256":modules::formal::BUNDLE_SHA256,"certified":false});
+        }
+        Ok(out)
     })();
     stkcraft_trace::function_result("engine::cmd_object_relative", || {
         json!({
-            "input":{"ids":ids,"minutes":params.get("minutes").and_then(Value::as_f64),"time_scale":"TAI",
+            "input":{"ids":ids,"orbital_frames":params.get("orbitalFrames").and_then(Value::as_bool),"minutes":params.get("minutes").and_then(Value::as_f64),"time_scale":"TAI",
                 "count":params.get("timesMinutes").and_then(Value::as_array).map(Vec::len),
                 "frame":params.get("frame").and_then(Value::as_str).and_then(|s|Frame::parse(s).ok()).map(Frame::as_str)},
             "output":result.as_ref().ok().map(|v|json!({"frame":v["frame"],"samples":v["samples"].as_array().map(Vec::len),
