@@ -90,6 +90,13 @@ fn project_shell_is_shared_before_any_result_and_has_no_invented_geometry() {
     for key in ["id=\"stage\"", "id=\"earth\"", "class=\"objects\"", "class=\"dock\""] {
         assert_eq!(page.matches(key).count(), 1);
     }
+    // Floating panels must reserve space for the UTC cursor even when
+    // the toolbar wraps onto a second row on a small display.
+    let toolbar = page.split_once(r#"class="scene-tools""#).unwrap().1.split_once(r#"class="viewport""#).unwrap().0;
+    for field in [r#"id="instant""#, r#"id="frame-status""#] {
+        assert_eq!(page.matches(field).count(), 1);
+        assert!(toolbar.contains(field));
+    }
     for (id, ..) in stkcraft_render::workspace::CAMERA_TOOLS {
         assert_eq!(page.matches(&format!(r#"data-cmd="{id}""#)).count(), 1);
         assert!(v.camera_action(id));

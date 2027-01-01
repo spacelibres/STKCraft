@@ -3,8 +3,11 @@ use super::{ObjectInfo, Scenario, ScenarioError, validate_object_name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json};
+pub use stkcraft_modules::access::{
+    AccessEndpoint as TemporalEndpoint, AngleFilter, LightingCondition, SunSource, TemporalFilter, TemporalPlan, WindowAction,
+    temporal::{MAX_FILTERS, MAX_LIST},
+};
 use stkcraft_modules::access::{AccessEndpoint, LightingFilter};
-pub use stkcraft_modules::access::{AngleFilter, LightingCondition, SunSource};
 use stkcraft_trace::function_result;
 
 pub const MAX_VIEWS: usize = 16;
@@ -54,42 +57,7 @@ pub(super) fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: u
     r
 }
 
-/// Scalar IDs share the allocation bound. Object rows still require named fields above.
-pub(super) fn bounded_items<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(d: D) -> Result<Vec<T>, D::Error> {
-    struct List<T, const LIMIT: usize>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>, const LIMIT: usize> de::Visitor<'de> for List<T, LIMIT> {
-        type Value = Vec<T>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            let r = write!(f, "a list with up to {LIMIT} entries");
-            function_result("scenario::timeline::List::expecting", || json!({"input":{"limit":LIMIT},"output":{"formatted":r.is_ok()}}));
-            r
-        }
-        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            let mut entries = Vec::new();
-            let r = (|| {
-                while entries.len() < LIMIT {
-                    let Some(item) = seq.next_element()? else { return Ok(()) };
-                    entries.push(item);
-                }
-                if seq.next_element::<de::IgnoredAny>()?.is_some() {
-                    return Err(de::Error::custom("too many project entries"));
-                }
-                Ok(())
-            })();
-            function_result(
-                "scenario::timeline::List::visit_seq",
-                || json!({"input":{"limit":LIMIT},"output":{"entries":entries.len()},"error":r.is_err()}),
-            );
-            r.map(|()| entries)
-        }
-    }
-    let r = d.deserialize_seq(List::<T, N>(std::marker::PhantomData));
-    function_result(
-        "scenario::timeline::bounded_items",
-        || json!({"input":{"limit":N},"output":{"entries":r.as_ref().ok().map(Vec::len)},"error":r.is_err()}),
-    );
-    r
-}
+pub(super) use stkcraft_modules::bounded_items;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -152,9 +120,13 @@ fn named_lighting<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TrackLightin
     result
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackFilters {
+    /// Ordered endpoint interval lists (TAI minutes) and duration limits (s).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "bounded::<_,_,MAX_FILTERS>")]
+    #[schemars(with = "Vec<TemporalFilter>", length(max = 8))]
+    pub temporal: Vec<TemporalFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_azimuth_deg: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,7 +171,7 @@ pub fn range_rate_filter(min: Option<f64>, max: Option<f64>) -> Value {
 impl TrackFilters {
     /// Canonical order after the other filters. Keep both endpoints even
     /// when equal numerical bounds refer to different coordinate systems.
-    pub fn angles(self) -> [Option<AngleFilter>; 4] {
+    pub fn angles(&self) -> [Option<AngleFilter>; 4] {
         let light = self.lighting.unwrap_or_default();
         let az = |endpoint, [min_deg, max_deg]: [f64; 2]| AngleFilter::Azimuth { endpoint, min_deg, max_deg };
         let sun =
@@ -216,7 +188,7 @@ impl TrackFilters {
 
     /// Match the actual ordered constraint list. Two lanes may have identical
     /// endpoints but different masks. A rectangular sensor also records its axes.
-    pub fn matches_access_context(self, context: &Value) -> bool {
+    pub fn matches_access_context(&self, context: &Value) -> bool {
         let wanted = self.constraints();
         let actual = context.pointer("/access/constraints").and_then(Value::as_array);
         let matches = self.valid()
@@ -248,9 +220,10 @@ impl TrackFilters {
         matches
     }
 
-    pub(super) fn valid(self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         let half = |a: &f64| (0.0..=180.0).contains(a);
-        let valid = self.min_elevation_deg.is_none_or(|a| (-90.0..=90.0).contains(&a))
+        let valid = self.valid_temporal()
+            && self.min_elevation_deg.is_none_or(|a| (-90.0..=90.0).contains(&a))
             && self.lighting.is_none_or(TrackLighting::active)
             && self.angles().into_iter().flatten().all(AngleFilter::valid)
             && self.range_km.is_none_or(|[lo, hi]| lo >= 0.0 && lo <= hi && hi.is_finite())
@@ -262,8 +235,22 @@ impl TrackFilters {
         function_result("scenario::timeline::TrackFilters::valid", || json!({"input":self,"output":{"valid":valid}}));
         valid
     }
+    /// Quantize every duration and interval before committing the view.
+    /// Validation is independent of the current zoom or playback range.
+    pub fn valid_temporal(&self) -> bool {
+        let valid = self.temporal.is_empty()
+            || TemporalPlan::compile((0., 1.), self.temporal.iter().enumerate(), |s| {
+                stkcraft_time::TimeSpan::from_seconds_f64(s).ok().map(|n| n.as_nanoseconds())
+            })
+            .is_some();
+        function_result(
+            "scenario::TrackFilters::valid_temporal",
+            || json!({"input":{"count":self.temporal.len(),"scale":"TAI"},"output":{"valid":valid}}),
+        );
+        valid
+    }
     /// Single translation shared by interactive access, replay and reports.
-    pub fn constraints(self) -> Vec<Value> {
+    pub fn constraints(&self) -> Vec<Value> {
         let mut items = Vec::new();
         if let Some(deg) = self.min_elevation_deg {
             items.push(json!({"type":"minElevation","minElevationDeg":deg}));
@@ -294,6 +281,7 @@ impl TrackFilters {
             }
         }
         items.extend(self.angles().into_iter().flatten().map(|f| json!(f)));
+        items.extend(self.temporal.iter().take(MAX_FILTERS + 1).map(|f| if f.valid() { json!(f) } else { Value::Null }));
         function_result("scenario::timeline::TrackFilters::constraints", || json!({"input":self,"output":{"count":items.len()}}));
         items
     }

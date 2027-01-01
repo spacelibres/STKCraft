@@ -167,6 +167,12 @@
 	Half angle	半角
 	Azimuth	方位角
 	Angle limits	角度範囲
+	Time constraints	時間制約
+	Include	含める
+	Exclude	除外
+	Remove	削除
+	Invalid time limits	時間範囲が無効です
+	Time boundary	時間境界
 	Sun ground elevation	地上の太陽高度
 	Across north	北をまたぐ
 	Select a ground site or its sensor	地上地点またはそのセンサーを選択

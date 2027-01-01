@@ -168,6 +168,12 @@
 	Half angle	Half angle
 	Azimuth	Azimuth
 	Angle limits	Angle limits
+	Time constraints	Time constraints
+	Include	Include
+	Exclude	Exclude
+	Remove	Remove
+	Invalid time limits	Invalid time limits
+	Time boundary	Time boundary
 	Sun ground elevation	Sun ground elevation
 	Across north	Across north
 	Select a ground site or its sensor	Select a ground site or its sensor

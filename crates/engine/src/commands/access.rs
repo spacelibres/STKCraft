@@ -16,6 +16,11 @@ pub(crate) fn access_constraint(value: &Value) -> Result<AccessConstraint, Engin
             .or_else(|| value.get("kind"))
             .and_then(Value::as_str)
             .ok_or_else(|| invalid_params("constraint: expected an object with type"))?;
+        if matches!(kind, "intervals" | "duration") {
+            return stkcraft_access::TemporalFilter::parse(value).map(AccessConstraint::Temporal).ok_or_else(|| {
+                invalid_params("temporal filters require endpoint and either include/exclude windowsMinutes or ordered minSeconds and/or maxSeconds")
+            });
+        }
         if matches!(kind, "azimuth" | "sunGroundElevation") {
             return stkcraft_access::AngleFilter::parse(value).map(AccessConstraint::Angle).ok_or_else(|| {
                 invalid_params("angles require endpoint and minDeg or maxDeg. Azimuth uses 0..360 and Sun ground elevation uses -90..90")
@@ -23,11 +28,14 @@ pub(crate) fn access_constraint(value: &Value) -> Result<AccessConstraint, Engin
         }
         // A second discriminator must not silently drop angular bounds or illumination.
         if value.get("type").is_some() && value.get("kind").is_some()
+            || ["windowsMinutes", "action", "minSeconds", "maxSeconds"].iter().any(|k| value.get(k).is_some())
             || value.get("minDeg").is_some()
             || value.get("maxDeg").is_some()
             || (kind != "lighting" && ["sunSource", "endpoint", "condition"].iter().any(|key| value.get(key).is_some()))
         {
-            return Err(invalid_params("use a single constraint type and keep angular and lighting fields on their respective constraints"));
+            return Err(invalid_params(
+                "use a single constraint type and keep temporal, angular and lighting fields on their respective constraints",
+            ));
         }
         match kind.to_ascii_lowercase().as_str() {
             "minelevation" | "min_elevation" | "elevation" => {

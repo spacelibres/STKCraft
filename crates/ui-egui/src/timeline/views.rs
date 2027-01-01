@@ -144,7 +144,7 @@ impl TimelineState {
                 tracks.push(TimelineTrack {
                     from_id: scene.object(&overlay.from).ok_or(EngineError::StaleAnalysis)?.id(),
                     to_id: scene.object(&overlay.to).ok_or(EngineError::StaleAnalysis)?.id(),
-                    filters: row.run.filters,
+                    filters: row.run.filters.clone(),
                     visible: row.visible,
                     swatch: row.swatch,
                 });
@@ -395,7 +395,7 @@ impl StkApp {
                 let run = AccessRun::from_result(
                     endpoint("from", track.from_id)?,
                     endpoint("to", track.to_id)?,
-                    track.filters,
+                    track.filters.clone(),
                     revision.clone(),
                     output.take(),
                 )

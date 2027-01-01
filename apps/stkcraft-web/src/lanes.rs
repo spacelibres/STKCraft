@@ -6,7 +6,7 @@ use stkcraft_compute_api::timeline::groups::GroupedIntervals;
 use stkcraft_scenario::timeline::TrackFilters;
 
 /// Only static descriptions and typed numeric fields enter tooltip attributes.
-pub(super) fn mask(filters: Option<TrackFilters>) -> (String, String) {
+pub(super) fn mask(filters: Option<&TrackFilters>) -> (String, String) {
     let mut parts = Vec::new();
     let mut symbol = glyph!("ui-properties");
     let mut hint = String::new();
@@ -43,6 +43,10 @@ pub(super) fn mask(filters: Option<TrackFilters>) -> (String, String) {
             parts.push(format!("最低仰角 {v}°"));
             symbol = glyph!("ui-aer");
             hint = format!("{v}°");
+        }
+        for item in &f.temporal {
+            parts.push(item.caption(["起点", "终点", "包含", "排除", "持续时间"]));
+            symbol = glyph!("clock");
         }
         for filter in f.angles().into_iter().flatten() {
             parts.push(filter.caption(["起点", "终点", "方位角", "地面太阳高度角"]));
@@ -100,7 +104,7 @@ pub(super) fn heading(m: &Timeline) -> Option<(String, String)> {
     let result = (|| {
         if let Some(t) = m.tracks.get(m.selected) {
             let name = format!("{} → {}", escape(&t.from), escape(&t.to));
-            return Some((name, mask(Some(t.filters)).1));
+            return Some((name, mask(Some(&t.filters)).1));
         }
         let lane = m.derived.get(m.selected.checked_sub(m.tracks.len())?)?;
         let (_, _, name, hint) = legend(lane.kind);

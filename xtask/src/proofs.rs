@@ -1071,6 +1071,8 @@ mod tests {
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.timeline_group' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.timeline_group' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.access_temporal' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.access_temporal' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.angle_access' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.angle_access' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.earth_lighting' depends on axioms: [sorryAx]")).is_err());

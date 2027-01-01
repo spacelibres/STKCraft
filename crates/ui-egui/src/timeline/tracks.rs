@@ -97,7 +97,7 @@ pub(super) fn tracks(
         .map(|(i, l)| Row {
             pin: Some(i),
             name: title(&l.run, l.swatch.saturating_add(1)),
-            filters: l.run.filters,
+            filters: l.run.filters.clone(),
             view: duration::Projection::new(layers.duration.applied, &l.run.overlay.windows, &l.run.spans),
             spans: &l.run.spans,
             constraints: &l.run.constraints,
@@ -110,7 +110,7 @@ pub(super) fn tracks(
         rows.push(Row {
             pin: None,
             name: title(run, 0),
-            filters: run.filters,
+            filters: run.filters.clone(),
             view: duration::Projection::new(layers.duration.applied, &run.overlay.windows, &run.spans),
             spans: &run.spans,
             constraints: &run.constraints,
@@ -516,7 +516,7 @@ pub(super) fn tracks(
         let head = painter.with_clip_rect(label);
         let mut title_y = y;
         if !layers.compact {
-            let f = row.filters;
+            let f = &row.filters;
             let rate = match (f.min_range_rate_km_s, f.max_range_rate_km_s) {
                 (Some(lo), Some(hi)) => Some(format!("{lo} ≤ dR/dt ≤ {hi} km/s")),
                 (Some(lo), None) => Some(format!("dR/dt ≥ {lo} km/s")),
@@ -587,9 +587,11 @@ pub(super) fn tracks(
                         stkcraft_engine::SunSource::AnalyticPreview => lang.t("Low precision lighting preview"),
                     });
                 }
-                for filter in row.constraints.iter().take(13).filter(|f| f.get("type").and_then(serde_json::Value::as_str) != Some("lighting")) {
+                for filter in row.constraints.iter().take(64).filter(|f| f.get("type").and_then(serde_json::Value::as_str) != Some("lighting")) {
                     text.push('\n');
-                    if let Some(angle) = stkcraft_scenario::timeline::AngleFilter::parse(filter) {
+                    if let Some(f) = stkcraft_scenario::timeline::TemporalFilter::parse(filter) {
+                        text.push_str(&f.caption([lang.t("From"), lang.t("To"), lang.t("Include"), lang.t("Exclude"), lang.t("Duration")]));
+                    } else if let Some(angle) = stkcraft_scenario::timeline::AngleFilter::parse(filter) {
                         text.push_str(&angle.caption([lang.t("From"), lang.t("To"), lang.t("Azimuth"), lang.t("Sun ground elevation")]));
                     } else {
                         text.push_str(&filter.to_string());

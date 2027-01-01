@@ -101,6 +101,35 @@ fn endpoint(source: &Value, spec: &Value) -> Option<Endpoint> {
     result
 }
 
+/// Rebuild the effective schedule from bounded, canonical filter rows.
+pub(super) fn temporal(a: &Value, range: (f64, f64)) -> Option<stkcraft_modules::access::TemporalPlan> {
+    use stkcraft_modules::access::{TemporalFilter, TemporalPlan};
+    let result = (|| {
+        let constraints = a.get("constraints")?.as_array()?;
+        if constraints.len() > u64::BITS as usize {
+            return None;
+        }
+        let mut filters = Vec::new();
+        for (i, c) in constraints.iter().enumerate() {
+            if matches!(c.get("type").and_then(Value::as_str), Some("intervals" | "duration")) {
+                let f = TemporalFilter::parse(c)?;
+                if json!(f) != *c {
+                    return None;
+                }
+                filters.push((i, f));
+            }
+        }
+        let plan =
+            TemporalPlan::compile(range, filters.iter().map(|(i, f)| (*i, f)), |s| TimeSpan::from_seconds_f64(s).ok().map(|v| v.as_nanoseconds()))?;
+        (a.get("temporal") == plan.metadata().as_ref()).then_some(plan)
+    })();
+    function_result(
+        "compute_api::probes::temporal",
+        || json!({"input":{"scale":"TAI","range_min":range},"output":result.as_ref().map(|p|p.cuts.len()),"error":result.is_none()}),
+    );
+    result
+}
+
 /// Check the search and geometry parts of a context, in TAI minutes.
 /// This does not authenticate the record or inspect its event brackets.
 /// For a complete event replay use [super::checked_access_events].
@@ -113,6 +142,7 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
             return None;
         }
         let (mode, n) = budget(a, range)?;
+        temporal(a, range)?;
         let [first, second] = context.get("sources")?.as_array()?.as_slice() else { return None };
         let from = endpoint(first, a.get("from")?)?;
         let to = endpoint(second, a.get("to")?)?;
@@ -136,6 +166,7 @@ pub fn checked_probe_usage(context: &Value, range: (f64, f64)) -> Option<Geometr
                 Some("sensorFov" | "tracking") => {}
                 Some(_) => return None,
                 None => match c.get("type")?.as_str()? {
+                    "intervals" | "duration" => {}
                     "azimuth" | "sunGroundElevation" => {
                         use stkcraft_modules::access::{AccessEndpoint, AngleFilter};
                         let f = AngleFilter::parse(c)?;

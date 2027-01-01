@@ -11,8 +11,8 @@ use thiserror::Error;
 mod angles;
 mod illumination;
 pub use illumination::lighting_source;
-pub use stkcraft_modules::access::AngleFilter;
 pub use stkcraft_modules::access::{AccessEndpoint, LightingCondition, LightingFilter, SunSource};
+pub use stkcraft_modules::access::{AngleFilter, TemporalFilter, TemporalPlan, WindowAction};
 pub mod lighting;
 mod search;
 mod timing;
@@ -63,6 +63,7 @@ pub struct AccessRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccessConstraint {
+    Temporal(TemporalFilter),
     Angle(AngleFilter),
     Lighting(LightingFilter),
     MinElevationDeg(f64),
@@ -384,6 +385,7 @@ fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
                         return Err(AccessError::InvalidConstraint("rectangular FOV must be in 0..=180 deg"));
                     }
                 }
+                AccessConstraint::Temporal(_) => {} // The solver compiles the joint schedule before its first probe.
                 AccessConstraint::Angle(filter) if !filter.valid() => {
                     return Err(AccessError::InvalidConstraint("invalid angular bounds in degrees"));
                 }
@@ -518,6 +520,7 @@ fn evaluate(
             // The public Rust API must protect the same mask as the command parser.
             let bit = 1u64.checked_shl(index as u32).ok_or(AccessError::InvalidConstraint("at most 64 constraints"))?;
             let ok = match constraint {
+                AccessConstraint::Temporal(_) => continue, // Known times split the scan. Duration needs the completed window.
                 AccessConstraint::Angle(f) => f.accepts(sample.angles.value(*f)),
                 AccessConstraint::Lighting(filter) => {
                     let [a, b] = sample.phases;
@@ -1455,6 +1458,39 @@ mod tests {
             let stop_error_s = windows[0].stop_minutes * 60.0 - half_s;
             assert!(start_error_s.abs() <= tolerance_s, "{constraint:?}: start error {start_error_s} s > {tolerance_s} s");
             assert!(stop_error_s.abs() <= tolerance_s, "{constraint:?}: stop error {stop_error_s} s > {tolerance_s} s");
+        }
+    }
+
+    #[test]
+    fn sgp4_elevation_and_visibility_keep_their_brackets_around_a_scheduled_outage() {
+        let scenario = facility_below_iss();
+        let resolver = |name: &str, frame, minutes| scenario.object_state(name, frame, minutes);
+        let geometry = vec![AccessConstraint::MinElevationDeg(5.0), AccessConstraint::LineOfSight];
+        let mut request = window_request("GS", ISS, (-20., 20.), 60., 0.1, geometry);
+        let reference = brute_force_windows(&scenario, &request, 1., &resolver);
+        let [pass] = reference.as_slice() else { panic!("expected one zenith pass") };
+        assert!(pass.start_minutes < 0. && pass.stop_minutes > 0.001);
+        request.constraints.push(AccessConstraint::Temporal(TemporalFilter::Intervals {
+            endpoint: AccessEndpoint::To,
+            action: WindowAction::Exclude,
+            windows_minutes: vec![[0., 0.001]],
+        }));
+        for mode in [SearchMode::Fixed, SearchMode::Adaptive] {
+            let solved = solve_access_with_resolver(&scenario, &request, &resolver, mode).unwrap();
+            let [first, last] = solved.windows.as_slice() else { panic!("outage must split the pass") };
+            assert_eq!((first.stop_minutes, last.start_minutes), (0., 0.001));
+            let bound_s = 1. + request.tolerance_s;
+            assert!((first.start_minutes - pass.start_minutes).abs() * 60. <= bound_s);
+            assert!((last.stop_minutes - pass.stop_minutes).abs() * 60. <= bound_s);
+            for edge in [solved.events[0].stop, solved.events[1].start] {
+                let blocked = edge.rejected.unwrap();
+                assert!(blocked.scheduled);
+                assert_eq!(blocked.explicit, 1 << 2);
+            }
+            for edge in [solved.events[0].start, solved.events[1].stop] {
+                assert!(!edge.rejected.unwrap().scheduled);
+                assert!(edge.lower_minutes < edge.upper_minutes);
+            }
         }
     }
 

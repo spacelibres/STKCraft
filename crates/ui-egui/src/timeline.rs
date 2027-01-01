@@ -92,7 +92,7 @@ fn boundary(lang: Language, run: &AccessRun, index: usize, start: bool) -> Strin
         match edge.get("cause")?.as_str()? {
             "analysisStart" if start => Some(lang.t("Start of analysis").to_owned()),
             "analysisStop" if !start => Some(lang.t("End of analysis").to_owned()),
-            "constraints" => {
+            "constraints" | "timeInterval" => {
                 let mut reasons = Vec::new();
                 for condition in edge.get("failedConditions")?.as_array()?.iter().take(5) {
                     let key = match condition.as_str()? {
@@ -112,6 +112,12 @@ fn boundary(lang: Language, run: &AccessRun, index: usize, start: bool) -> Strin
                         "minElevation" => "min elevation",
                         "range" => "range",
                         "rangeRate" => "Range rate",
+                        "intervals" => {
+                            let f = stkcraft_scenario::timeline::TemporalFilter::parse(c)?;
+                            let label = f.caption([lang.t("From"), lang.t("To"), lang.t("Include"), lang.t("Exclude"), lang.t("Duration")]);
+                            reasons.push(format!("{label} #{i}"));
+                            continue;
+                        }
                         "azimuth" | "sunGroundElevation" => {
                             let angle = stkcraft_scenario::timeline::AngleFilter::parse(c)?;
                             let label = angle.caption([lang.t("From"), lang.t("To"), lang.t("Azimuth"), lang.t("Sun ground elevation")]);

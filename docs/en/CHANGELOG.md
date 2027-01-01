@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.155] - 2026-12-31
+
+### Changes
+
+- P2fc · 2026-12-31 · F5 / F7 · Split access at availability and downtime boundaries on either endpoint. Filter each resulting window by duration. The web UTC clock follows the 3D toolbar and labels near the right edge open inward.
+
+### Migration
+
+- P2fc · Existing tracks without temporal filters retain their behaviour. New tracks require a compatible reader. Clone Rust TrackFilters explicitly to avoid implicit copies of interval lists.
+
+### Validation
+
+- P2fc · Verified a 60 ms outage with a 120 s step and a split SGP4 pass against one-second sampling. An independent Rust client matched 17 timeline windows with access reports. Verified save and reload, MCP, and label bounds at widths of 390, 1024 and 1440 pixels. Lean checks integer interval relations only.
+
+### Limitations
+
+- P2fc · Simultaneous geometry only. Light time, external interval files and daily recurrence remain unsupported. Duration uses the detected edge estimates. STK numerical agreement remains unmeasured.
+
 ## [0.1.154] - 2026-12-31
 
 ### Changes

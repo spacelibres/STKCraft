@@ -529,7 +529,8 @@ impl View {
                     let (mark, tip) = lanes::mask(
                         t.get("filters")
                             .filter(|v| v.is_object())
-                            .and_then(|v| <stkcraft_scenario::timeline::TrackFilters as serde::Deserialize>::deserialize(v).ok()),
+                            .and_then(|v| <stkcraft_scenario::timeline::TrackFilters as serde::Deserialize>::deserialize(v).ok())
+                            .as_ref(),
                     );
                     let mode = if t["visible"] == false { "隐藏" } else { "显示" };
                     out.push_str(&format!(r#"<div class="row color{color}"><div class="head" tabindex="0" title="{tip}" aria-label="第 {} 轨 · {tip}"><b>{:02}</b><span>{from} → {to}</span>{mark}<small>{mode}</small></div><div class="lane"></div></div>"#,i+1,i+1));
@@ -611,7 +612,7 @@ impl View {
             let isolated = m.solo == Some(i);
             let eye = if visible { glyph!("eye") } else { glyph!("eye-off") };
             let text = format!("{} → {}", escape(&t.from), escape(&t.to));
-            let (mark, tip) = lanes::mask(Some(t.filters));
+            let (mark, tip) = lanes::mask(Some(&t.filters));
             let Some((windows, original, ns)) = m.series(i) else { continue };
             let count = windows.len();
             let pressed = i == m.selected;

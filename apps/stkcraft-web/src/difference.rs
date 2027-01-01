@@ -123,7 +123,7 @@ impl View {
                 }
                 let Some(row) = m.tracks.get(track) else { continue };
                 let name = format!("{} → {}", escape(&row.from), escape(&row.to));
-                let (_, filters) = lanes::mask(Some(row.filters));
+                let (_, filters) = lanes::mask(Some(&row.filters));
                 let tip = format!("来源 #{number} · 第 {:02} 轨 · {name} · {filters} · SHA-256 {}", track + 1, row.context_sha256);
                 let _ = write!(
                     strip,

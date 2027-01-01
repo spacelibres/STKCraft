@@ -39,6 +39,10 @@
 
 [![A selected orbital azimuth window on the shared 3D clock](../screenshots/web-angles.png)](../screenshots/web-angles.png)
 
+**[Endpoint schedules](access-time.md)** The green track shows four ISS availability windows. Removing GPS downtime leaves eight yellow segments. Five last at least 30 minutes and appear in blue. The selected clip sets the 3D clock to minute 46. This demonstration uses synthetic schedules, zero Earth orientation corrections and no Earth obstruction test.
+
+[![Endpoint schedules and duration filters on the 3D timeline](../screenshots/web-access-time.png)](../screenshots/web-access-time.png)
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |

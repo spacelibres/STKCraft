@@ -295,3 +295,28 @@ fn access_angles_reject_changed_axis_in_a_saved_web_track() {
     wrong["tracks"][0]["stateContext"]["access"]["geometry"]["angles"]["site"] = json!("swapped");
     assert!(Timeline::parse(&wrong, &data["view"], &scene, &snapshot, None).is_none());
 }
+
+#[test]
+fn access_time_web_track_checks_cut_evidence_and_displays_both_filters() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &Value::Null).unwrap();
+    e.execute("scenario.set", &json!({"startMinutes":0.,"stopMinutes":30.})).unwrap();
+    let id = |name| e.require_scenario().unwrap().object(name).unwrap().id();
+    let track = json!({"fromId":id("ISS (ZARYA)"),"toId":id("GPS BIIR-5"),"swatch":0,"visible":true,
+        "filters":{"temporal":[{"type":"intervals","endpoint":"to","action":"exclude","windowsMinutes":[[0.25,0.251]]},{"type":"duration","endpoint":"from","minSeconds":1.}]}});
+    e.execute("timeline.set", &json!({"view":{"name":"Shift","tracks":[track],"compact":false,"selected":0,"left":0.,"zoomPower":0}})).unwrap();
+    let scene = e.execute("scenario.info", &Value::Null).unwrap();
+    let snapshot = LocalClient::new(&mut e, Access::ReadOnly).unwrap().snapshot();
+    let params = json!({"name":"Shift","includeTransitions":true});
+    let data = e.execute("timeline.compute", &params).unwrap();
+    let req = Request { protocol_version: PROTOCOL_VERSION, request_id: 1, expected: snapshot.clone(), method: "timeline.compute".into(), params };
+    let mut page = View { scene: scene.clone(), views: vec![data["view"].clone()], snapshot: Some(snapshot.clone()), ..View::default() };
+    page.publish(&req, data.clone(), None, false).unwrap();
+    let html = page.layout();
+    for hint in ["终点 · 排除", "起点 · 持续时间", "0.251"] {
+        assert!(html.contains(hint), "{hint}");
+    }
+    let mut wrong = data.clone();
+    wrong["tracks"][0]["stateContext"]["access"]["temporal"]["cuts"] = json!(1);
+    assert!(Timeline::parse(&wrong, &data["view"], &scene, &snapshot, None).is_none());
+}

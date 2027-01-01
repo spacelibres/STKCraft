@@ -93,6 +93,7 @@ fn boundary(edge: &Value, start: bool, domain: Domain) -> Option<BoundaryEvidenc
         let (width_ns, radius_ns) = match cause {
             "analysisStart" if start && !failed && lo == hi && lo == domain.range.0 => (0, None),
             "analysisStop" if !start && !failed && lo == hi && hi == domain.range.1 => (0, None),
+            "timeInterval" if failed_conditions.is_empty() && !constraint_indices.is_empty() && lo == hi => (0, Some(0)),
             "constraints" if failed && lower < upper => {
                 let (width, radius) = bracket_bounds_ns(lower.tai_nanoseconds(), estimate.tai_nanoseconds(), upper.tai_nanoseconds())?;
                 (width, Some(radius))
@@ -223,6 +224,11 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
             return None;
         }
         checked_probe_usage(context, range)?;
+        let plan = probes::temporal(access, range)?;
+        let scheduled = |edge: &BoundaryEvidence| -> Option<u64> {
+            let bits = edge.constraint_indices.iter().try_fold(0u64, |m, &i| Some(m | 1u64.checked_shl(u32::try_from(i).ok()?)?))?;
+            if edge.radius_ns == Some(0) { (bits != 0 && bits & !plan.mask == 0).then_some(bits) } else { (bits & plan.mask == 0).then_some(0) }
+        };
         let domain = Domain { epoch, range, tolerance_s, constraints };
         let mut out = Vec::with_capacity(events.len());
         let mut crossings = 0;
@@ -238,6 +244,16 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
             }
             last = Some(b);
             let [min_ns, estimate_ns, max_ns] = window_duration_ns(start.tai.map(Epoch::tai_nanoseconds), stop.tai.map(Epoch::tai_nanoseconds))?;
+            if !plan.accepts_duration(estimate_ns)
+                || !plan.covers(
+                    a.tai_nanoseconds().checked_sub(epoch.tai_nanoseconds())?,
+                    b.tai_nanoseconds().checked_sub(epoch.tai_nanoseconds())?,
+                    scheduled(&start)?,
+                    scheduled(&stop)?,
+                )
+            {
+                return None;
+            }
             if event.get("duration")? != &json!({"minNs":min_ns.to_string(),"estimateNs":estimate_ns.to_string(),"maxNs":max_ns.to_string()}) {
                 return None;
             }

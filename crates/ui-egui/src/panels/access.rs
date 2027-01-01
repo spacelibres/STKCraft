@@ -32,6 +32,7 @@ impl AccessRun {
             let series = stkcraft_engine::intervals::Series::from_windows(windows).ok()?;
             let duration_minutes = series.total_ns as f64 / 60e9;
             let windows = series.windows;
+            let constraints = filters.constraints();
             let color = Tokens::get().hover;
             // Missing explanations must never shift onto an adjacent interval.
             let events = result
@@ -45,8 +46,8 @@ impl AccessRun {
                 events: Arc::new(events),
                 spans: Arc::new(series.spans),
                 revision,
-                filters,
-                constraints: filters.constraints(),
+                filters: filters.clone(),
+                constraints,
                 duration_minutes,
                 overlay: AccessOverlay { from, to, windows, color: [color.r(), color.g(), color.b()] },
             })
@@ -64,6 +65,7 @@ impl AccessRun {
 impl StkApp {
     pub(crate) fn track_filters(&self) -> TrackFilters {
         let filters = TrackFilters {
+            temporal: self.access_temporal.clone(),
             min_elevation_deg: self.access_min_elevation_on.then_some(self.access_min_elevation),
             range_km: self.access_range_on.then_some([self.access_range_min, self.access_range_max]),
             min_range_rate_km_s: self.rate_min_on.then_some(self.rate_min_km_s),
@@ -394,6 +396,94 @@ impl StkApp {
         };
         let site_from = ground(self.access_from.as_deref());
         let site_to = ground(self.access_to.as_deref());
+        ui.collapsing(lang.t("Time constraints"), |ui| {
+            use stkcraft_scenario::timeline::{
+                MAX_FILTERS, MAX_LIST,
+                TemporalEndpoint::{From, To},
+                TemporalFilter::{Duration, Intervals},
+                WindowAction::{Exclude, Include},
+            };
+            let Ok((start, end)) = scenario.analysis_minutes() else {
+                return;
+            };
+            let rows = &mut self.access_temporal;
+            for (key, side) in [("From", From), ("To", To)] {
+                ui.push_id(("schedule", key), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(lang.t(key));
+                        for (action, label) in [(Include, "Include"), (Exclude, "Exclude")] {
+                            let present = rows.iter().any(|r| matches!(r,Intervals{endpoint,action:a,..} if *endpoint==side&&*a==action));
+                            if ui.add_enabled(!present && rows.len() < MAX_FILTERS, egui::Button::selectable(present, lang.t(label))).clicked() {
+                                rows.push(Intervals { endpoint: side, action, windows_minutes: vec![[start, end]] });
+                            }
+                        }
+                        let has_duration = rows.iter().any(|r| matches!(r,Duration{endpoint,..} if *endpoint==side));
+                        if tool(ui, Icon::Time, lang.t("Duration"), !has_duration && rows.len() < MAX_FILTERS, has_duration).clicked() {
+                            rows.push(Duration { endpoint: side, min_seconds: Some(0.), max_seconds: None });
+                        }
+                    });
+                    let mut remove = None;
+                    for (i, filter) in rows.iter_mut().enumerate() {
+                        ui.push_id(i, |ui| match filter {
+                            Intervals { endpoint, action, windows_minutes } if *endpoint == side => {
+                                ui.horizontal(|ui| {
+                                    ui.label(lang.t(if *action == Include { "Include" } else { "Exclude" }));
+                                    ui.weak("TAI min");
+                                    if tool(ui, Icon::Add, lang.t("Add"), windows_minutes.len() < MAX_LIST, false).clicked() {
+                                        windows_minutes.push([start, end]);
+                                    }
+                                    if tool(ui, Icon::Delete, lang.t("Remove"), true, false).clicked() {
+                                        remove = Some(i);
+                                    }
+                                });
+                                let mut deleted = None;
+                                for (j, [a, b]) in windows_minutes.iter_mut().enumerate() {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (value, hint) in [(a, "Start"), (b, "End")] {
+                                            ui.add(egui::DragValue::new(value).speed(0.01).max_decimals(12)).on_hover_text(lang.t(hint));
+                                        }
+                                        if tool(ui, Icon::Remove, lang.t("Remove"), true, false).clicked() {
+                                            deleted = Some(j);
+                                        }
+                                    });
+                                }
+                                if let Some(index) = deleted {
+                                    windows_minutes.remove(index);
+                                    if windows_minutes.is_empty() {
+                                        remove = Some(i);
+                                    }
+                                }
+                            }
+                            Duration { endpoint, min_seconds, max_seconds } if *endpoint == side => {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(lang.t("Duration"));
+                                    for (bound, hint, sign) in [(min_seconds, "Lower bound", "≥"), (max_seconds, "Upper bound", "≤")] {
+                                        let mut on = bound.is_some();
+                                        if ui.checkbox(&mut on, sign).on_hover_text(lang.t(hint)).changed() {
+                                            *bound = on.then_some(0.);
+                                        }
+                                        if let Some(v) = bound {
+                                            ui.add(egui::DragValue::new(v).speed(0.1).max_decimals(9).range(0.0..=1e13).suffix(" s"));
+                                        }
+                                    }
+                                    if tool(ui, Icon::Delete, lang.t("Remove"), true, false).clicked() {
+                                        remove = Some(i);
+                                    }
+                                });
+                            }
+                            _ => {}
+                        });
+                    }
+                    if let Some(index) = remove {
+                        rows.remove(index);
+                    }
+                });
+            }
+        });
+        let valid_time = self.track_filters().valid_temporal();
+        if !valid_time {
+            ui.colored_label(Tokens::get().warn, lang.t("Invalid time limits"));
+        }
         let light = &mut self.access_lighting;
         ui.collapsing(lang.t("Angle limits"), |ui| {
             for (label, az, sun, site) in [
@@ -455,9 +545,14 @@ impl StkApp {
         let mut report = false;
         let mut timeline = false;
         ui.horizontal_wrapped(|ui| {
-            compute =
-                tool(ui, Icon::Compute, self.language.t("Compute access"), idle && valid_pair && valid_rate && valid_sites && valid_angles, false)
-                    .clicked();
+            compute = tool(
+                ui,
+                Icon::Compute,
+                self.language.t("Compute access"),
+                idle && valid_pair && valid_rate && valid_sites && valid_angles && valid_time,
+                false,
+            )
+            .clicked();
             report = tool(ui, Icon::Report, self.language.t("Report"), idle && current, false).clicked();
             timeline = tool(ui, Icon::Timeline, self.language.t("Timeline"), true, self.windows.timeline).clicked();
         });
@@ -527,7 +622,7 @@ impl StkApp {
         }
         stkcraft_trace::function_result("ui::draw_access", || {
             json!({
-                "input":{"objects":count,"valid_pair":valid_pair,"valid_rate":valid_rate,"valid_sites":valid_sites,"valid_angles":valid_angles,"min_rate_km_s":self.rate_min_on.then_some(self.rate_min_km_s),"max_rate_km_s":self.rate_max_on.then_some(self.rate_max_km_s),"current":current,"time_scale":"TAI",
+                "input":{"objects":count,"valid_pair":valid_pair,"valid_rate":valid_rate,"valid_sites":valid_sites,"valid_angles":valid_angles,"valid_time":valid_time,"time_filters":self.access_temporal.len(),"min_rate_km_s":self.rate_min_on.then_some(self.rate_min_km_s),"max_rate_km_s":self.rate_max_on.then_some(self.rate_max_km_s),"current":current,"time_scale":"TAI",
                     "step_s":apply.map(|s|s.step_seconds),"tolerance_s":apply.map(|s|s.tolerance_seconds)},
                 "output":{"page":self.access_page,"compute":compute,"report":report,"timeline":timeline,"seek_minutes":seek_minutes,
                     "seek_applied":seek_result.as_ref().map(Result::is_ok),

@@ -34,6 +34,11 @@ fn edge(b: &BoundaryEvidence, start: bool, epoch: Epoch, filters: &[Value]) -> O
                     "minElevation" => "最低仰角",
                     "range" => "距离",
                     "rangeRate" => "距离变化率",
+                    "intervals" => {
+                        let f = stkcraft_scenario::timeline::TemporalFilter::parse(spec)?;
+                        reasons.push(format!("{} #{i}", f.caption(["起点", "终点", "包含", "排除", "持续时间"])));
+                        continue;
+                    }
                     "azimuth" | "sunGroundElevation" => {
                         let angle = stkcraft_scenario::timeline::AngleFilter::parse(spec)?;
                         reasons.push(format!("{} #{i}", angle.caption(["起点", "终点", "方位角", "地面太阳高度角"])));
@@ -64,13 +69,14 @@ fn edge(b: &BoundaryEvidence, start: bool, epoch: Epoch, filters: &[Value]) -> O
                 }
             }
             let reasons = reasons.join(" · ");
+            let kind = if radius == 0 { "时段边界" } else { "交越" };
             let lo = offset(lower)?;
             let hi = offset(upper)?;
             let width = b.width_ns;
             (
-                format!("搜索半径 {radius} ns"),
+                if radius == 0 { kind.to_owned() } else { format!("搜索半径 {radius} ns") },
                 format!(
-                    r#"<strong>{label} · 交越</strong><span title="不可见侧未满足的条件，编号从 0 开始">{reasons}</span>
+                    r#"<strong>{label} · {kind}</strong><span title="不可见侧未满足的条件，编号从 0 开始">{reasons}</span>
             <div>估计 <code>{t}</code></div><div>下界 <code>{lo}</code></div><div>上界 <code>{hi}</code></div><div>宽度 <code>{width}</code></div>"#
                 ),
             )
@@ -120,7 +126,7 @@ fn combined(m: &Timeline, index: usize) -> Option<String> {
                     Some(p) if p.tracks[1] == i => "B · ",
                     _ => "",
                 };
-                let (_, filters) = super::lanes::mask(Some(track.filters));
+                let (_, filters) = super::lanes::mask(Some(&track.filters));
                 let mark = if edge.start { "+" } else { "−" };
                 let clip = if edge.clipped { " · 裁剪" } else { "" };
                 let digest = &src.context_sha256;
