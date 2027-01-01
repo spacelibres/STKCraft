@@ -20,7 +20,7 @@ fn ordered_matm_filters_follow_the_solve() {
     use stkcraft_scenario::timeline::TrackFilters;
     // Constraint arrays from P2aw clip.json, MATM rows 3 and 4.
     let plain = TrackFilters { los: true, ..Default::default() };
-    let elevated = TrackFilters { min_elevation_deg: Some(5.), ..plain };
+    let elevated = TrackFilters { min_elevation_deg: Some(5.), ..plain.clone() };
     let first = json!({"access":{"constraints":["los"]}});
     let mut second = json!({"access":{"constraints":[{"type":"minElevation","minElevationDeg":5.0},"los"]}});
     assert!(plain.matches_access_context(&first) && elevated.matches_access_context(&second));

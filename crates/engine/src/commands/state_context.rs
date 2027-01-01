@@ -488,6 +488,7 @@ fn event_boundary(edge: EventBoundary, is_start: bool, time: stkcraft_access::Bo
     let cause = match (edge.rejected, is_start) {
         (None, true) => "analysisStart",
         (None, false) => "analysisStop",
+        (Some(r), _) if r.scheduled => "timeInterval",
         (Some(_), _) => "constraints",
     };
     let failed = edge.rejected.unwrap_or_default();
@@ -609,6 +610,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
                 let (lo, hi) = (edge.lower_minutes, edge.upper_minutes);
                 let valid = match edge.rejected {
                     None => lo == limit && hi == limit,
+                    Some(reasons) if reasons.scheduled => lo == hi && reasons.explicit != 0,
                     Some(reasons) => lo < hi && reasons != Default::default() && (hi - lo) * 60. <= request.tolerance_s,
                 };
                 if !valid || lo < request.start_minutes || hi > request.stop_minutes || lo.midpoint(hi) != time {
@@ -624,6 +626,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             .constraints
             .iter()
             .map(|c| match c {
+                AccessConstraint::Temporal(filter) => json!(filter),
                 AccessConstraint::Lighting(filter) => json!(filter),
                 AccessConstraint::Angle(filter) => json!(filter),
                 AccessConstraint::LineOfSight => json!("los"),
@@ -667,6 +670,9 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
                 "maxProbeGapSeconds":solution.max_probe_gap_s,"evaluations":solution.evaluations,
                 "refinements":solution.refinements,"subdivisions":solution.subdivisions}
         });
+        if let Some(temporal) = request.temporal_plan()?.metadata() {
+            context["access"]["temporal"] = temporal;
+        }
         if request.constraints.iter().any(|c| matches!(c, AccessConstraint::RangeRateKmS { .. })) {
             context["access"]["rangeRatePositive"] = json!("receding");
         }

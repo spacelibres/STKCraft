@@ -967,6 +967,94 @@
                           "null"
                         ]
                       },
+                      "temporal": {
+                        "description": "Ordered endpoint interval lists (TAI minutes) and duration limits (s).",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "include",
+                                    "exclude"
+                                  ],
+                                  "type": "string"
+                                },
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "const": "intervals",
+                                  "type": "string"
+                                },
+                                "windowsMinutes": {
+                                  "items": {
+                                    "items": {
+                                      "format": "double",
+                                      "type": "number"
+                                    },
+                                    "maxItems": 2,
+                                    "minItems": 2,
+                                    "type": "array"
+                                  },
+                                  "maxItems": 128,
+                                  "minItems": 1,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint",
+                                "action",
+                                "windowsMinutes"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "maxSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "minSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "type": {
+                                  "const": "duration",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 8,
+                        "type": "array"
+                      },
                       "toAzimuthDeg": {
                         "items": {
                           "format": "double",
@@ -1210,6 +1298,94 @@
                           "array",
                           "null"
                         ]
+                      },
+                      "temporal": {
+                        "description": "Ordered endpoint interval lists (TAI minutes) and duration limits (s).",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "include",
+                                    "exclude"
+                                  ],
+                                  "type": "string"
+                                },
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "const": "intervals",
+                                  "type": "string"
+                                },
+                                "windowsMinutes": {
+                                  "items": {
+                                    "items": {
+                                      "format": "double",
+                                      "type": "number"
+                                    },
+                                    "maxItems": 2,
+                                    "minItems": 2,
+                                    "type": "array"
+                                  },
+                                  "maxItems": 128,
+                                  "minItems": 1,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint",
+                                "action",
+                                "windowsMinutes"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "maxSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "minSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "type": {
+                                  "const": "duration",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 8,
+                        "type": "array"
                       },
                       "toAzimuthDeg": {
                         "items": {
@@ -1582,6 +1758,94 @@
                 "array",
                 "null"
               ]
+            },
+            "temporal": {
+              "description": "Ordered endpoint interval lists (TAI minutes) and duration limits (s).",
+              "items": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "include",
+                          "exclude"
+                        ],
+                        "type": "string"
+                      },
+                      "endpoint": {
+                        "enum": [
+                          "from",
+                          "to"
+                        ],
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "intervals",
+                        "type": "string"
+                      },
+                      "windowsMinutes": {
+                        "items": {
+                          "items": {
+                            "format": "double",
+                            "type": "number"
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        },
+                        "maxItems": 128,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "endpoint",
+                      "action",
+                      "windowsMinutes"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endpoint": {
+                        "enum": [
+                          "from",
+                          "to"
+                        ],
+                        "type": "string"
+                      },
+                      "maxSeconds": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minSeconds": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "type": {
+                        "const": "duration",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "endpoint"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxItems": 8,
+              "type": "array"
             },
             "toAzimuthDeg": {
               "items": {
@@ -2970,6 +3234,94 @@
                           "null"
                         ]
                       },
+                      "temporal": {
+                        "description": "Ordered endpoint interval lists (TAI minutes) and duration limits (s).",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "include",
+                                    "exclude"
+                                  ],
+                                  "type": "string"
+                                },
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "const": "intervals",
+                                  "type": "string"
+                                },
+                                "windowsMinutes": {
+                                  "items": {
+                                    "items": {
+                                      "format": "double",
+                                      "type": "number"
+                                    },
+                                    "maxItems": 2,
+                                    "minItems": 2,
+                                    "type": "array"
+                                  },
+                                  "maxItems": 128,
+                                  "minItems": 1,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint",
+                                "action",
+                                "windowsMinutes"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "endpoint": {
+                                  "enum": [
+                                    "from",
+                                    "to"
+                                  ],
+                                  "type": "string"
+                                },
+                                "maxSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "minSeconds": {
+                                  "format": "double",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "type": {
+                                  "const": "duration",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "endpoint"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 8,
+                        "type": "array"
+                      },
                       "toAzimuthDeg": {
                         "items": {
                           "format": "double",
@@ -3279,7 +3631,7 @@
       "description": "Compute access windows between two objects. Inspect stateContext.access.geometry and timing for evaluated formulas. Event radii in TAI ns apply only to detected crossings within their brackets. Search completeness is unverified.",
       "properties": {
         "constraints": {
-          "description": "Both endpoints enforce site masks and sensor fields of view. Additional constraints accept\n\"los\", \"tracking\" or objects of type minElevation, range, rangeRate, azimuth, sunGroundElevation, lighting, los, cone, rect or tracking.\nrangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.\nElevation and pointing limits apply at the source. At most 64 additional constraints.\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
+          "description": "Both endpoints enforce site masks and sensor fields of view. Additional constraints accept\n\"los\", \"tracking\" or objects of type minElevation, range, rangeRate, intervals, duration, azimuth, sunGroundElevation, lighting, los, cone, rect or tracking.\nrangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.\nElevation and pointing limits apply at the source. At most 64 additional constraints.\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nTime constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes\ncontaining [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.\nType=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.\nAt most eight temporal constraints and 128 pairs per list.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -3372,7 +3724,7 @@
       "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nTime constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes\ncontaining [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.\nType=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.\nAt most eight temporal constraints and 128 pairs per list.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -3478,7 +3830,7 @@
       "description": "Orbit, lighting, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nTime constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes\ncontaining [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.\nType=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.\nAt most eight temporal constraints and 128 pairs per list.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },
@@ -3590,7 +3942,7 @@
       "description": "Write an orbit, access or aer report as an SVG or PNG chart file.",
       "properties": {
         "constraints": {
-          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).\nLighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.\nTime constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes\ncontaining [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.\nType=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.\nAt most eight temporal constraints and 128 pairs per list.\nAzimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)\nrequires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.\nSpacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.\nAll lighting and sunGroundElevation filters must use the same sunSource, de440s (default) or explicit analyticPreview.",
           "items": true,
           "type": "array"
         },

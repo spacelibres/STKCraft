@@ -516,10 +516,14 @@ pub struct AccessCompute {
     #[schemars(with = "AccessSearchMode")]
     search_mode: Option<IgnoredAny>,
     /// Both endpoints enforce site masks and sensor fields of view. Additional constraints accept
-    /// "los", "tracking" or objects of type minElevation, range, rangeRate, azimuth, sunGroundElevation, lighting, los, cone, rect or tracking.
+    /// "los", "tracking" or objects of type minElevation, range, rangeRate, intervals, duration, azimuth, sunGroundElevation, lighting, los, cone, rect or tracking.
     /// rangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.
     /// Elevation and pointing limits apply at the source. At most 64 additional constraints.
     /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+    /// Time constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes
+    /// containing [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.
+    /// Type=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.
+    /// At most eight temporal constraints and 128 pairs per list.
     /// Azimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)
     /// requires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.
     /// Spacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.
@@ -616,6 +620,10 @@ macro_rules! report_parameters {
             search_mode: Option<IgnoredAny>,
             /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
             /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+            /// Time constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes
+            /// containing [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.
+            /// Type=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.
+            /// At most eight temporal constraints and 128 pairs per list.
             /// Azimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)
             /// requires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.
             /// Spacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.
@@ -1621,6 +1629,10 @@ pub struct ReportChart {
     search_mode: Option<IgnoredAny>,
     /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
     /// Lighting requires type=lighting, endpoint=from|to, condition=directSun|penumbra|umbra|penumbraOrDirectSun|penumbraOrUmbra|umbraOrDirectSun.
+    /// Time constraints require endpoint=from|to. Use type=intervals with action=include|exclude and windowsMinutes
+    /// containing [start,stop) TAI minute pairs from epoch. Lists are unioned internally and combined by intersection.
+    /// Type=duration filters each resulting window by inclusive minSeconds and/or maxSeconds after splitting.
+    /// At most eight temporal constraints and 128 pairs per list.
     /// Azimuth (type=azimuth, 0..360 degrees, decreasing across north) or sunGroundElevation (site only, -90..90 degrees)
     /// requires endpoint=from|to and inclusive minDeg and/or maxDeg. Site azimuth starts north through east.
     /// Spacecraft azimuth starts along projected inertial velocity about geocentric nadir. Sensors inherit their mount.

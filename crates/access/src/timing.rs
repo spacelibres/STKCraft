@@ -38,7 +38,13 @@ impl EventBoundary {
             let upper = scenario.time_at(hi)?;
             let (width_ns, radius_ns) = match self.rejected {
                 None if lo == hi => (0, None),
-                Some(rejected) if rejected != Rejections::default() && lower < upper => {
+                Some(r)
+                    if (r.scheduled
+                        && lo == hi
+                        && r.explicit != 0
+                        && r == Rejections { scheduled: true, explicit: r.explicit, ..Default::default() })
+                        || (!r.scheduled && r != Rejections::default() && lower < upper) =>
+                {
                     let (width, radius) = stkcraft_mathlib::formulas::access::bracket_bounds_ns(
                         lower.tai_nanoseconds(),
                         estimate.tai_nanoseconds(),

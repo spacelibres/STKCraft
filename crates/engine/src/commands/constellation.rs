@@ -76,7 +76,7 @@ pub(crate) fn cmd_constellation_access(engine: &mut Engine, params: &Value) -> R
             .enumerate()
             .map(|(swatch, &member)| {
                 let (from_id, to_id) = if from { (member, anchor) } else { (anchor, member) };
-                TimelineTrack { from_id, to_id, filters, visible: true, swatch }
+                TimelineTrack { from_id, to_id, filters: filters.clone(), visible: true, swatch }
             })
             .collect();
         let view = TimelineView { name: name.into(), tracks, left: 0., selected: 0, compact: false, zoom_power: 0 };

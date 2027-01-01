@@ -6,6 +6,8 @@ use stkcraft_modules::access::{DISCOVERY_LIMIT_S, MAX_WINDOWS};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rejections {
+    /// Exact endpoint availability cut, independent of geometry probes.
+    pub scheduled: bool,
     pub degenerate: bool,
     pub from_mask: bool,
     pub to_mask: bool,
@@ -67,8 +69,66 @@ struct Search<'a> {
     resolver: &'a StateResolver<'a>,
     light: Option<illumination::Probe<'a>>,
     solution: AccessSolution,
+    allowed: bool,
+    plan: &'a TemporalPlan,
     // Keep a witnessed visible time separate from the estimated boundary.
     open: Option<(EventBoundary, f64)>,
+}
+
+impl AccessRequest {
+    /// Compile on the same rounded SI offsets that Scenario::time_at uses.
+    pub fn temporal_plan(&self) -> Result<TemporalPlan, AccessError> {
+        let selected = self.constraints.iter().enumerate().filter_map(|(i, f)| match f {
+            AccessConstraint::Temporal(t) => Some((i, t)),
+            _ => None,
+        });
+        let ticks = |s| stkcraft_time::TimeSpan::from_seconds_f64(s).ok().map(|v| v.as_nanoseconds());
+        let result = TemporalPlan::compile((self.start_minutes, self.stop_minutes), selected, ticks).ok_or_else(|| {
+            // A collapsed analysis domain is a request error even without filters.
+            if ticks(self.start_minutes * 60.).zip(ticks(self.stop_minutes * 60.)).is_none_or(|(a, b)| a >= b) {
+                AccessError::InvalidRequest("analysis interval must span distinct TAI ticks")
+            } else {
+                AccessError::InvalidConstraint("invalid TAI interval or duration, or too many temporal filters")
+            }
+        });
+        stkcraft_trace::function_result("access::AccessRequest::temporal_plan", || {
+            stkcraft_trace::json!({"input":{"time_scale":"TAI","range_min":[self.start_minutes,self.stop_minutes],"constraints":self.constraints.len()},
+        "output":result.as_ref().ok().map(|p|p.cuts.len()),"error":result.is_err()})
+        });
+        result
+    }
+}
+
+impl Search<'_> {
+    /// A scheduled change is known at one exact tick. Apply it between
+    /// the two geometric scans sharing that sample, without bisection.
+    fn switch_at(&mut self, point: Sample, cut: stkcraft_modules::access::temporal::Cut) -> Result<(), AccessError> {
+        let result = (|| {
+            if self.allowed == cut.entering {
+                return Err(AccessError::InvalidRequest("inconsistent interval transitions"));
+            }
+            self.allowed = cut.entering;
+            if point.rejected == Rejections::default() {
+                let at = point.minutes;
+                let edge = EventBoundary {
+                    lower_minutes: at,
+                    upper_minutes: at,
+                    rejected: Some(Rejections { scheduled: true, explicit: cut.rejected, ..Default::default() }),
+                };
+                if self.allowed {
+                    self.open = Some((edge, at));
+                } else {
+                    self.finish_window(edge, at)?;
+                }
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result("access::Search::switch_at", || {
+            stkcraft_trace::json!({"input":{"minutes":point.minutes,"tai_offset_ns":cut.tick.to_string(),"entering":cut.entering,"mask":cut.rejected.to_string()},
+            "output":{"open":self.open.is_some()},"error":result.is_err()})
+        });
+        result
+    }
 }
 
 impl Search<'_> {
@@ -131,6 +191,10 @@ impl Search<'_> {
                     return Ok(());
                 }
             }
+            let events = WindowEvents { start, stop };
+            if self.plan.mask != 0 && !self.plan.accepts_duration(events.timing(self.scenario)?.estimate_ns) {
+                return Ok(());
+            }
             if before >= MAX_WINDOWS {
                 return Err(AccessError::InvalidRequest("access exceeds 10000 windows"));
             }
@@ -138,7 +202,7 @@ impl Search<'_> {
                 start_minutes: start.lower_minutes.midpoint(start.upper_minutes),
                 stop_minutes: stop.lower_minutes.midpoint(stop.upper_minutes),
             });
-            self.solution.events.push(WindowEvents { start, stop });
+            self.solution.events.push(events);
             Ok(())
         })();
         stkcraft_trace::function_result("access::Search::finish_window", || {
@@ -169,8 +233,8 @@ impl Search<'_> {
                 let tai_s = b.epoch.tai_nanoseconds().abs_diff(a.epoch.tai_nanoseconds()) as f64 / 1e9;
                 let wide = width_s.max(tai_s) > tolerance;
                 let adaptive = self.solution.mode == SearchMode::Adaptive;
-                let visible_a = a.rejected == Rejections::default();
-                let visible_b = b.rejected == Rejections::default();
+                let visible_a = self.allowed && a.rejected == Rejections::default();
+                let visible_b = self.allowed && b.rejected == Rejections::default();
                 let transition = visible_a != visible_b;
                 // A Boolean acceptance test hides a whole penumbra when both full
                 // phases map to the same answer. Follow the physical contact even
@@ -321,6 +385,8 @@ pub fn solve_access_with_sun(
         }
         // MAX_SAMPLES and 64 explicit filters bound all per-run counters.
         let mut geometry = GeometryUsage::default();
+        let plan = request.temporal_plan()?;
+        let mut cuts = plan.cuts.iter().copied().peekable();
         let light = illumination::Probe::bind(request, sun)?;
         let (mut previous, stop) = preflight(scenario, request, resolver, mode, light, &mut geometry)?;
         let clip = |minutes| EventBoundary { lower_minutes: minutes, upper_minutes: minutes, rejected: None };
@@ -329,6 +395,8 @@ pub fn solve_access_with_sun(
             request,
             resolver,
             light,
+            allowed: plan.initially_open,
+            plan: &plan,
             solution: AccessSolution {
                 geometry,
                 mode,
@@ -340,15 +408,41 @@ pub fn solve_access_with_sun(
                 refinements: 0,
                 max_probe_gap_s: 0.0,
             },
-            open: (previous.rejected == Rejections::default()).then_some((clip(previous.minutes), previous.minutes)),
+            open: (plan.initially_open && previous.rejected == Rejections::default()).then_some((clip(previous.minutes), previous.minutes)),
         };
         let step_minutes = request.step_s / 60.0;
         for index in 1..=steps {
             let time = request.start_minutes + index as f64 * step_minutes;
             // Rounding can put the last regular sample at the stop itself.
             let end = index == steps || time >= stop.minutes || (index + 1 == steps && scenario.time_at(time)? == stop.epoch);
-            let next = if end { stop } else { search.probe(time)? };
-            search.scan(previous, next)?;
+            let mut next = if end { stop } else { search.probe(time)? };
+            let mut consumed = false;
+            if cuts.peek().is_some() {
+                let tick = next
+                    .epoch
+                    .tai_nanoseconds()
+                    .checked_sub(scenario.epoch.tai_nanoseconds())
+                    .ok_or(AccessError::InvalidRequest("TAI offset overflow"))?;
+                while let Some(cut) = cuts.next_if(|cut| cut.tick <= tick) {
+                    if cut.tick == tick {
+                        // Reuse a coincident grid observation and preserve the
+                        // user's offset when two floats name the same TAI tick.
+                        next.minutes = cut.minutes;
+                        search.scan(previous, next)?;
+                        search.switch_at(next, cut)?;
+                        consumed = true;
+                    } else {
+                        let point = search.probe(cut.minutes)?;
+                        search.solution.refinements += 1;
+                        search.scan(previous, point)?;
+                        search.switch_at(point, cut)?;
+                        previous = point;
+                    }
+                }
+            }
+            if !consumed {
+                search.scan(previous, next)?;
+            }
             if end {
                 break;
             }
@@ -387,7 +481,9 @@ fn events_enforce_remaining_budget_and_output_limit_during_search() {
     let resolver = |name: &str, frame, minutes| scenario.object_state(name, frame, minutes);
     let solution = solve_access_with_resolver(&scenario, &req, &resolver, SearchMode::Adaptive).unwrap();
     assert_eq!(solution.windows.len(), 1);
-    let mut search = Search { scenario: &scenario, request: &req, resolver: &resolver, light: None, solution, open: None };
+    let plan = req.temporal_plan().unwrap();
+    let mut search =
+        Search { plan: &plan, allowed: true, scenario: &scenario, request: &req, resolver: &resolver, light: None, solution, open: None };
     // Exercise the runtime limits without propagating a million states.
     search.solution.evaluations = MAX_SAMPLES - 1;
     assert!(search.probe(0.5).is_ok());

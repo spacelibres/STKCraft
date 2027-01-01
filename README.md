@@ -39,6 +39,10 @@
 
 [![浮动时间轴选中航天器方位角窗口并同步三维视图](docs/screenshots/web-angles.png)](docs/screenshots/web-angles.png)
 
+**[双端时间约束](docs/access-time.md)** 绿色轨道展示 ISS 端的 4 段可用时段。黄色轨道扣除 GPS 端停机后得到 8 段，蓝色轨道保留其中至少 30 分钟的 5 段。点击蓝色片段，三维视图同步到第 46 分钟。日程为演示输入，使用默认零地球定向参数，未启用地球遮挡。
+
+[![端点日程和持续时间筛选结果叠加在三维视图上](docs/screenshots/web-access-time.png)](docs/screenshots/web-access-time.png)
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |

@@ -2366,3 +2366,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Check the STK angle and Sun references and reproduce missing constraints. Separate the local horizon from geocentric nadir.
 2. Share one solar source, use registered direction and nadir formulas and follow angular limits across north. Preserve the ordered rejection evidence.
 3. Test with independent geometry, narrow windows, saved views, reports and authorized replay. Check Lean inequalities, native and WASM builds.
+
+### P2fc · F5 / F7 · Endpoint intervals and access duration
+
+1. Review STK Temporal Constraints. Reproduce availability and downtime shorter than a sample step. Define inclusion, exclusion, overlap, touching intervals and epoch boundaries.
+2. Union each list on the scenario TAI nanosecond clock and intersect availability at both ends. Insert exact cuts into the probe grid. Filter each resulting window by its estimated duration. Preserve cause indices, time evidence and the search budget.
+3. Check against an independent discrete set, real passes, reports and saved replay. Verify integer relations in Lean, MCP, native, WASM and authorized projects. Do not infer light time or numerical parity.

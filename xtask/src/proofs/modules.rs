@@ -1,5 +1,6 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 19] = [
+pub(super) const AUDITS: [(&str, &str); 20] = [
+    (stkcraft_modules::access::temporal::TEMPORAL_LEMMA, TEMPORAL),
     (stkcraft_modules::access::ANGLE_ACCESS_LEMMA, ANGLE_ACCESS),
     (stkcraft_modules::propagation::lunisolar::LIGHTING_LEMMA, EARTH_LIGHTING),
     (stkcraft_modules::access::LIGHTING_ACCESS_LEMMA, LIGHTING_ACCESS),
@@ -20,6 +21,20 @@ pub(super) const AUDITS: [(&str, &str); 19] = [
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
     (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+// Membership after intersection and exclusion, and inclusive duration
+// thresholds on signed TAI ticks. The geometry search is outside this scope.
+const TEMPORAL: &str = r"
+namespace Stkcraft
+theorem access_temporal (a b c d t lo hi : ℤ) :
+    ((a ≤ t ∧ t < b) ∧ (c ≤ t ∧ t < d) ↔ max a c ≤ t ∧ t < min b d) ∧
+    ((a ≤ t ∧ t < b) ∧ ¬ (c ≤ t ∧ t < d) ↔
+      (a ≤ t ∧ t < min b c) ∨ (max a d ≤ t ∧ t < b)) ∧
+    (lo ≤ b - a ∧ b - a ≤ hi ↔ a + lo ≤ b ∧ b ≤ a + hi) := by
+  simp only [max_le_iff, lt_min_iff]
+  omega
+end Stkcraft
+";
 
 // Degrees over the reals. This covers lifting a north-crossing sector
 // and splitting a linear interval, not the numerical state or search.

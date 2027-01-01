@@ -167,6 +167,12 @@
 	Half angle	Demi-angle
 	Azimuth	Azimut
 	Angle limits	Limites angulaires
+	Time constraints	Contraintes temporelles
+	Include	Inclure
+	Exclude	Exclure
+	Remove	Supprimer
+	Invalid time limits	Limites temporelles invalides
+	Time boundary	Limite temporelle
 	Sun ground elevation	Hauteur du Soleil au sol
 	Across north	Par le nord
 	Select a ground site or its sensor	Choisir un site au sol ou son capteur

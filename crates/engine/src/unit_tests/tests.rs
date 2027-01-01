@@ -1,6 +1,8 @@
 use super::*;
 #[path = "access_angles.rs"]
 mod access_angles;
+#[path = "access_time.rs"]
+mod access_time;
 #[path = "lighting.rs"]
 mod lighting;
 use std::path::PathBuf;

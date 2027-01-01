@@ -58,7 +58,7 @@ impl ChainDefinition {
             }
             let start_id = tracks.iter().map(|t| t.from_id).find(|&id| tracks.iter().all(|t| t.to_id != id)).ok_or_else(invalid)?;
             let end_id = tracks.iter().map(|t| t.to_id).find(|&id| tracks.iter().all(|t| t.from_id != id)).ok_or_else(invalid)?;
-            let connections = tracks.iter().map(|t| Connection { from_id: t.from_id, to_id: t.to_id, filters: t.filters }).collect();
+            let connections = tracks.iter().map(|t| Connection { from_id: t.from_id, to_id: t.to_id, filters: t.filters.clone() }).collect();
             let graph = Self { start_id, end_id, connections };
             graph.strands()?;
             Ok(graph)
@@ -145,7 +145,7 @@ impl Chain {
                 .connections
                 .iter()
                 .enumerate()
-                .map(|(swatch, c)| TimelineTrack { from_id: c.from_id, to_id: c.to_id, filters: c.filters, swatch, visible: true })
+                .map(|(swatch, c)| TimelineTrack { from_id: c.from_id, to_id: c.to_id, filters: c.filters.clone(), swatch, visible: true })
                 .collect(),
         });
         function_result(

@@ -167,6 +167,12 @@
 	Half angle	半角
 	Azimuth	方位角
 	Angle limits	角度范围
+	Time constraints	时间约束
+	Include	包含
+	Exclude	排除
+	Remove	移除
+	Invalid time limits	时间范围无效
+	Time boundary	时段边界
 	Sun ground elevation	地面太阳高度角
 	Across north	跨北向
 	Select a ground site or its sensor	请选择地面站、地面目标或其传感器

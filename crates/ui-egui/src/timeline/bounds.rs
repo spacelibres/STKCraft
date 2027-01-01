@@ -113,7 +113,13 @@ fn edge(ui: &mut egui::Ui, lang: Language, start: bool, value: &BoundaryEvidence
     let [lo, mid, hi] = value.tai.map(|t| t.tai_nanoseconds() - epoch.tai_nanoseconds());
     let tokens = Tokens::get();
     let title = lang.t(if start { "Start" } else { "End" });
-    let kind = lang.t(if value.radius_ns.is_some() { "Crossing" } else { "Clipped" });
+    let kind = lang.t(if value.radius_ns == Some(0) {
+        "Time boundary"
+    } else if value.radius_ns.is_some() {
+        "Crossing"
+    } else {
+        "Clipped"
+    });
     let mut readings = vec![(if value.radius_ns.is_some() { "Estimate" } else { "Fixed limit" }, mid.to_string())];
     if let Some(radius) = value.radius_ns {
         readings.extend([

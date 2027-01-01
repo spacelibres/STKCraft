@@ -167,6 +167,12 @@
 	Half angle	Semiángulo
 	Azimuth	Acimut
 	Angle limits	Límites angulares
+	Time constraints	Restricciones temporales
+	Include	Incluir
+	Exclude	Excluir
+	Remove	Eliminar
+	Invalid time limits	Límites de tiempo no válidos
+	Time boundary	Límite de intervalo
 	Sun ground elevation	Altura solar en tierra
 	Across north	Por el norte
 	Select a ground site or its sensor	Seleccione un sitio terrestre o su sensor

@@ -167,6 +167,12 @@
 	Half angle	Halbwinkel
 	Azimuth	Azimut
 	Angle limits	Winkelgrenzen
+	Time constraints	Zeitbedingungen
+	Include	Einschließen
+	Exclude	Ausschließen
+	Remove	Entfernen
+	Invalid time limits	Ungültige Zeitgrenzen
+	Time boundary	Zeitgrenze
 	Sun ground elevation	Sonnenhöhe am Boden
 	Across north	Über Nord
 	Select a ground site or its sensor	Bodenpunkt oder dessen Sensor wählen

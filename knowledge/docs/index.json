@@ -5,6 +5,11 @@
     "summary": "2026-12-31 · P2fb · [English](en/access-angles.md)"
   },
   {
+    "title": "双端时间约束",
+    "path": "docs/access-time.md",
+    "summary": "2026-12-31 · P2fc · [English](en/access-time.md)"
+  },
+  {
     "title": "ADR 0001：净室开发与公开标准（Clean-room development and open standards）",
     "path": "docs/adr/0001-clean-room-and-open-standards.md",
     "summary": "- **状态：** 已接受（2026-11-08）"
@@ -153,6 +158,11 @@
     "title": "Azimuth and Sun ground elevation",
     "path": "docs/en/access-angles.md",
     "summary": "2026-12-31 · P2fb · [中文](../access-angles.md)"
+  },
+  {
+    "title": "Endpoint schedules and duration limits",
+    "path": "docs/en/access-time.md",
+    "summary": "2026-12-31 · P2fc · [中文](../access-time.md)"
   },
   {
     "title": "ADR 0001: Clean-room development and open standards",

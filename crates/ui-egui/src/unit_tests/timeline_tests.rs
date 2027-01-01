@@ -3627,3 +3627,31 @@ fn access_angles_editor_keeps_directed_angles_and_rejects_stale_results() {
     app.to_azimuth_deg = None;
     assert!(read(app.track_filters()).is_none());
 }
+
+#[test]
+fn access_time_editor_keeps_exact_transitions_and_invalidates_changed_tracks() {
+    let mut e = Engine::new();
+    e.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+    let shared = Arc::new(Mutex::new(e));
+    let mut app = StkApp::new(shared.clone());
+    app.access_from = Some("ISS (ZARYA)".into());
+    app.access_to = Some("GPS BIIR-5".into());
+    app.access_min_elevation_on = false;
+    app.access_los = false;
+    let filters = json!([{"type":"intervals","endpoint":"to","action":"exclude","windowsMinutes":[[0.25,0.251]]},{"type":"duration","endpoint":"from","minSeconds":1.}]);
+    app.access_temporal = serde_json::from_value(filters.clone()).unwrap();
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| app.draw_access(ui));
+    });
+    out.textures_delta.clear();
+    assert_eq!(json!(app.access_constraints()), filters);
+    let mut e = shared.lock().unwrap();
+    let result = e
+        .execute("access.compute", &json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","startMinutes":0.,"stopMinutes":1.,"constraints":filters}))
+        .unwrap();
+    let read = |filters| AccessRun::from_result("ISS (ZARYA)".into(), "GPS BIIR-5".into(), filters, e.scene_revision().unwrap(), result.clone());
+    assert_eq!(read(app.track_filters()).unwrap().events.len(), 2);
+    app.access_temporal.pop();
+    assert!(read(app.track_filters()).is_none());
+}

@@ -419,10 +419,10 @@ impl View {
             r#"<div class="work {tree} {panel} {expanded} {maximized} {timeline_open}">{header}
         <div class="world">
         <section id="stage" aria-label="三维地固视图">
-        <div class="scene-tools">{tree_btn}{timeline}{report}{light_tools}<span>3D</span><span id="reference"></span><div class="fill"></div>{maximize}</div>
+        <div class="scene-tools">{tree_btn}{timeline}{report}{light_tools}<span>3D</span><span id="reference"></span><div class="readout"><code id="instant"></code><span id="frame-status"></span></div><div class="fill"></div>{maximize}</div>
         <div class="viewport"><canvas id="earth" tabindex="0" aria-label="地球三维视图，左键旋转，中键平移，右键上下拖动或滚轮缩放，Home 重置"></canvas><div id="anchors"></div></div>
         <div class="camera">{camera_tools}</div>
-        <div class="readout"><code id="instant"></code><span id="frame-status"></span></div></section>
+        </section>
         </div>
         <aside class="objects" data-float="tree">{tree_title}<div class="objlist">{objects}{status}</div><div id="coordinates"></div></aside>
         <aside class="inspector" data-float="inspector">{inspector_title}{detail}</aside>
@@ -502,7 +502,9 @@ impl View {
                     .and_then(|d| d.phase_label(f.moment.minutes))
                     .unwrap_or_default();
                 let caption = if phase.is_empty() { name.clone() } else { format!("<b>{name}</b>{}", phase.trim_start_matches(" · ")) };
-                pins.push_str(&format!(r#"<button class="pin" data-cmd="locate" data-object="{key}" aria-pressed="{hot}" data-linked="{linked}" data-orbit="{sat}" title="{name}{phase}" aria-label="{name}{phase}" style="left:{:.5}%;top:{:.5}%">{icon}<span>{caption}</span></button>"#,x*100.,y*100.));
+                // Keep projection anchors fixed. Only the label flips at the right edge.
+                let inward = x > 0.7;
+                pins.push_str(&format!(r#"<button class="pin" data-cmd="locate" data-object="{key}" aria-pressed="{hot}" data-linked="{linked}" data-orbit="{sat}" data-inward="{inward}" title="{name}{phase}" aria-label="{name}{phase}" style="left:{:.5}%;top:{:.5}%">{icon}<span>{caption}</span></button>"#,x*100.,y*100.));
                 count += 1;
             }
             if chain {
