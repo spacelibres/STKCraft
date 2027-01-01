@@ -6,6 +6,95 @@ fn sample() -> Engine {
     e
 }
 
+#[test]
+fn interval_file_drives_access_on_the_project_clock() {
+    let mut e = sample();
+    let document = "stk.v.12.0\r\nBEGIN IntervalList\r\nBEGIN Intervals\r\n12 12.06\r\nEND Intervals\r\nEND IntervalList\r\n";
+    let args = json!({"text":document,"endpoint":"to","action":"exclude"});
+    let original = e.scene_revision().unwrap();
+    let imported = e.execute("access.intervals.import", &args).unwrap();
+    assert_eq!(
+        imported["constraint"],
+        json!({
+            "type":"intervals","endpoint":"to","action":"exclude","windowsMinutes":[[0.2,0.201]]
+        })
+    );
+    assert_eq!(imported["origin"], "scenario");
+    let mut p = query();
+    p["constraints"] = json!([imported["constraint"]]);
+    let pass = e.execute("access.compute", &p).unwrap();
+    assert_eq!(pass["count"], 2);
+    assert_eq!(pass["windows"][0]["endMinutes"], 0.2);
+    assert_eq!(pass["windows"][1]["startMinutes"], 0.201);
+    for format in ["utcg", "epochSeconds"] {
+        let out = e.execute("access.intervals.export", &json!({"windowsMinutes":[[0.2,0.201]],"format":format})).unwrap();
+        let mut replay = args.clone();
+        replay["text"] = out["text"].clone();
+        let again = e.execute("access.intervals.import", &replay).unwrap();
+        assert_eq!(again["constraint"], imported["constraint"]);
+        assert_eq!(again["sourceSha256"], out["sha256"]);
+    }
+    assert_eq!(original, e.scene_revision().unwrap());
+}
+
+#[test]
+fn interval_file_rejects_hostile_inputs_and_does_not_trace_document_data() {
+    let mut e = sample();
+    let doc = |rows: &str| json!({"text":format!("stk.v.13.1\nBEGIN IntervalList\nBEGIN Intervals\n{rows}\nEND Intervals\nEND IntervalList"),"endpoint":"from","action":"include"});
+    let records = propagation_trace::capture(|| {
+        let payload = doc("0 1 confidential-raw-field");
+        let reply = e.execute("access.intervals.import", &payload).unwrap();
+        assert_eq!(reply["rowsWithData"], 1);
+        assert!(!reply.to_string().contains("confidential"));
+        for arg in [
+            doc("0 1\nconfidential-raw-field"),
+            doc(""),
+            doc(&"0 1\n".repeat(129)),
+            doc(&"x".repeat(65536)),
+            json!({"path":"secret.int","action":"include","endpoint":"from"}),
+        ] {
+            assert!(!e.execute("access.intervals.import", &arg).unwrap_err().to_string().contains("confidential"));
+        }
+        for (key, value) in [("endpoint", "invalid"), ("action", "drop")] {
+            let mut bad = payload.clone();
+            bad[key] = json!(value);
+            assert!(e.execute("access.intervals.import", &bad).is_err());
+        }
+        let encode = |rows: Value| json!({"windowsMinutes":rows,"format":"utcg"});
+        for rows in [json!([]), json!([[1, 1]]), json!([[1, 0]]), json!([[0., 1e-16]]), json!([[0]]), json!(vec![[0, 1]; 129])] {
+            assert!(e.execute("access.intervals.export", &encode(rows)).is_err());
+        }
+        let out = e.execute("access.intervals.export", &encode(json!([[0, 1]]))).unwrap();
+        let mut input = payload;
+        input["text"] = out["text"].clone();
+        assert_eq!(e.execute("access.intervals.import", &input).unwrap()["origin"], "utcg");
+        input["text"] = json!(out["text"].as_str().unwrap().replacen("\"", "\"invalid ", 1));
+        assert!(e.execute("access.intervals.import", &input).is_err());
+        input["text"] = json!(
+            "stk.v.13.1\nBEGIN IntervalList\nDateUnitAbrv UTCG\nBEGIN Intervals\n\"31 Dec 1973 23:59:59.999999999\" \"1 Jan 1974 00:00:00\"\nEND Intervals\nEND IntervalList"
+        );
+        assert!(e.execute("access.intervals.import", &input).is_err());
+    });
+    for name in [
+        "engine::cmd_interval_import",
+        "engine::cmd_interval_export",
+        "formats::stk_int::parse",
+        "formats::stk_int::boundary",
+        "formats::stk_int::gregorian",
+        "formats::stk_int::windows_minutes",
+        "formats::stk_int::write",
+    ] {
+        for error in [true, false] {
+            assert!(
+                records.iter().any(|r| r["function"] == name
+                    && if error { r["error"] == true || r["error"].is_string() } else { r["error"] == false || r["error"].is_null() }),
+                "{name} {error}"
+            );
+        }
+    }
+    assert!(!json!(records).to_string().contains("confidential-raw-field"));
+}
+
 fn query() -> Value {
     json!({"from":"ISS (ZARYA)","to":"GPS BIIR-5","startMinutes":0.0,"stopMinutes":2.0,"stepSeconds":120.,"toleranceSeconds":1.,"searchMode":"fixed",
         "constraints":[{"type":"intervals","endpoint":"from","action":"include","windowsMinutes":[[1.,1.5],[0.1,0.6],[0.5,1.]]},

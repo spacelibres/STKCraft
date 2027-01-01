@@ -454,13 +454,20 @@ pub(super) fn begin(refresh: bool, resume: bool, fields: Option<Map<String, Valu
     );
 }
 
-fn download() -> Option<()> {
+fn download(intervals: bool) -> Option<()> {
     let result = (|| {
         let doc = document()?;
         let a = doc.create_element("a").ok()?.dyn_into::<web_sys::HtmlAnchorElement>().ok()?;
         let (name, blob) = edit(|v| {
-            let name = v.download_name()?;
-            let data = js_sys::Array::of1(&js_sys::Uint8Array::from(v.bytes.as_slice()));
+            let encoded;
+            let (name, bytes) = if intervals {
+                let (name, text) = v.interval_download()?;
+                encoded = text;
+                (name, encoded.as_bytes())
+            } else {
+                (v.download_name()?, v.bytes.as_slice())
+            };
+            let data = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
             Some((name, web_sys::Blob::new_with_u8_array_sequence(&data).ok()?))
         })??;
         let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
@@ -469,7 +476,10 @@ fn download() -> Option<()> {
         a.click();
         web_sys::Url::revoke_object_url(&url).ok()
     })();
-    function_result("web::download", || json!({"input":{"format":"json"},"output":{"requested":result.is_some()},"error":result.is_none()}));
+    function_result(
+        "web::download",
+        || json!({"input":{"format":if intervals {"utcg.int"} else {"json"}},"output":{"requested":result.is_some()},"error":result.is_none()}),
+    );
     result
 }
 
@@ -866,7 +876,13 @@ fn click(event: Event) {
                 let fields = edit(|v| v.index_fields())??;
                 begin(false, false, Some(fields), None)
             }
-            "download" => download()?,
+            "download" => download(false)?,
+            "intervals" => {
+                if !node.is_connected() || node.has_attribute("disabled") {
+                    return None;
+                }
+                download(true)?
+            }
             cmd if cmd.starts_with("ui.camera.") => {
                 edit(|v| v.camera_action(cmd))?.then_some(())?;
                 scene::paint(true);

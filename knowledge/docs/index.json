@@ -7,7 +7,7 @@
   {
     "title": "双端时间约束",
     "path": "docs/access-time.md",
-    "summary": "2026-12-31 · P2fc · [English](en/access-time.md)"
+    "summary": "2027-01-01 · P2fd · [English](en/access-time.md)"
   },
   {
     "title": "ADR 0001：净室开发与公开标准（Clean-room development and open standards）",
@@ -162,7 +162,7 @@
   {
     "title": "Endpoint schedules and duration limits",
     "path": "docs/en/access-time.md",
-    "summary": "2026-12-31 · P2fc · [中文](../access-time.md)"
+    "summary": "2027-01-01 · P2fd · [中文](../access-time.md)"
   },
   {
     "title": "ADR 0001: Clean-room development and open standards",

@@ -47,7 +47,14 @@ fn every_command_is_described_with_a_closed_object_schema() {
     let engine = Engine::new();
     let undescribed: Vec<&str> = engine.commands().iter().filter(|spec| spec.params.is_none()).map(|spec| spec.id).collect();
     assert!(undescribed.is_empty(), "{undescribed:?}");
-    assert_eq!(engine.commands().len(), 77);
+    assert_eq!(engine.commands().len(), 79);
+    let import = engine.param_schema("access.intervals.import").unwrap();
+    assert_eq!(params::required_keys(&import), ["text", "endpoint", "action"]);
+    assert_eq!(import["properties"]["text"]["maxLength"], 65536);
+    let export = engine.param_schema("access.intervals.export").unwrap();
+    assert_eq!(params::required_keys(&export), ["windowsMinutes", "format"]);
+    assert_eq!(export["properties"]["windowsMinutes"]["maxItems"], 128);
+    assert_eq!(export["properties"]["format"]["enum"], json!(["utcg", "epochSeconds"]));
     for id in ["object.create.chain", "chain.set"] {
         let schema = engine.param_schema(id).unwrap();
         assert_eq!(params::required_keys(&schema), ["name", "definition"]);

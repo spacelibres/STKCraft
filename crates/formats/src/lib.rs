@@ -6,6 +6,7 @@
 pub mod ccsds;
 pub mod ndm_xml;
 pub mod oem;
+pub mod stk_int;
 pub mod stk_sc;
 pub mod timecode;
 

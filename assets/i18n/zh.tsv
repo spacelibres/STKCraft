@@ -168,6 +168,11 @@
 	Azimuth	方位角
 	Angle limits	角度范围
 	Time constraints	时间约束
+	Replace list from .int	从 .int 文件替换此列表
+	Copy list as UTCG .int	复制为 UTCG 时段文件 (.int)
+	Copied UTCG .int	已复制 UTCG 时段文件 (.int)
+	Cannot read .int file	无法读取 .int 文件
+	Ignored data strings	已忽略附加数据
 	Include	包含
 	Exclude	排除
 	Remove	移除

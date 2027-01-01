@@ -76,7 +76,7 @@ fn command_applies_to(id: &str) -> Vec<String> {
         // Sensors inherit their parent state but do not implement a subpoint query.
         "object.subpoint" => vec!["Satellite", "Facility", "Target", "Sensor"],
         "satellite.state" | "satellite.set" | "propagator.set" | "object.import.oem" | "oem.reverify" => vec!["Satellite"],
-        "access.settings" => vec!["Access"],
+        "access.settings" | "access.intervals.import" | "access.intervals.export" => vec!["Access"],
         "access.compute" | "report.preview" | "report.generate" | "report.chart" => vec!["Access", "Satellite", "Facility", "Target", "Sensor"],
         "object.list" | "units.set" | "body.set" | "frame.set" | "time.set" | "time.format" => vec!["Scenario"],
         _ if id.starts_with("scenario.") || id.starts_with("eop.") || id.starts_with("timeline.") => vec!["Scenario"],
@@ -86,7 +86,7 @@ fn command_applies_to(id: &str) -> Vec<String> {
     };
     // Only registry identifiers arrive here. Log the category, never labels or object names.
     stkcraft_trace::function_result("engine::command_applies_to", || {
-        json!({"input":{"preview":id=="report.preview","report":id.starts_with("report."),"modeled_state":matches!(id,"object.state"|"propagate.track"),"sensor":matches!(id,"object.create.sensor"|"sensor.set" | "sensor.pointing")},
+        json!({"input":{"interval_file":id.starts_with("access.intervals."),"preview":id=="report.preview","report":id.starts_with("report."),"modeled_state":matches!(id,"object.state"|"propagate.track"),"sensor":matches!(id,"object.create.sensor"|"sensor.set" | "sensor.pointing")},
             "output":{"object_types":names.len()}})
     });
     names.into_iter().map(str::to_string).collect()

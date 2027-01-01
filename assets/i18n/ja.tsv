@@ -168,6 +168,11 @@
 	Azimuth	方位角
 	Angle limits	角度範囲
 	Time constraints	時間制約
+	Replace list from .int	.int からリストを置換
+	Copy list as UTCG .int	UTCG .int としてリストをコピー
+	Copied UTCG .int	UTCG .int をコピーしました
+	Cannot read .int file	.int ファイルを読み取れません
+	Ignored data strings	無視した追加データ
 	Include	含める
 	Exclude	除外
 	Remove	削除

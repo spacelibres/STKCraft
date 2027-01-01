@@ -168,6 +168,11 @@
 	Azimuth	Азимут
 	Angle limits	Пределы углов
 	Time constraints	Ограничения времени
+	Replace list from .int	Заменить список из .int
+	Copy list as UTCG .int	Копировать список в формате UTCG .int
+	Copied UTCG .int	UTCG .int скопирован
+	Cannot read .int file	Не удалось прочитать файл .int
+	Ignored data strings	Пропущенные поля данных
 	Include	Включить
 	Exclude	Исключить
 	Remove	Удалить

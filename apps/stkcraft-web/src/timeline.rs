@@ -160,6 +160,30 @@ impl Clock {
 }
 
 impl Timeline {
+    /// Use the selected lane's exact accepted offsets. A duration or ordinal
+    /// projection applies to the whole lane, independently of table pagination.
+    pub(crate) fn selected_intervals(&self) -> Option<String> {
+        use stkcraft_formats::stk_int::{self, Encoding};
+        use stkcraft_time::TimeSpan;
+        let rows = self.windows(self.selected);
+        let result = (|| {
+            let rows = rows.filter(|w| !w.is_empty() && w.len() <= stk_int::MAX_ROWS)?;
+            let mut intervals = Vec::with_capacity(rows.len());
+            for row in rows {
+                let instant = |ns| self.epoch.checked_add(TimeSpan::from_nanoseconds(ns)).ok();
+                intervals.push([instant(row.ticks.0)?, instant(row.ticks.1)?]);
+            }
+            stk_int::write(&intervals, Encoding::Utcg, self.epoch).ok()
+        })();
+        function_result("web::Timeline::selected_intervals", || {
+            json!({
+                "input":{"lane":self.selected,"rows":rows.map(<[Span]>::len),"source":"TAI ns"},
+                "output":{"utcg_bytes":result.as_ref().map(String::len)},"error":result.is_none()
+            })
+        });
+        result
+    }
+
     /// Validate the complete saved view, source identities and finite window
     /// bounds before any screen coordinates or statistics can be displayed.
     pub fn parse(data: &Value, view: &Value, scene: &Value, snapshot: &Snapshot, minimum: Option<u64>) -> Option<Self> {

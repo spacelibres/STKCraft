@@ -2372,3 +2372,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Review STK Temporal Constraints. Reproduce availability and downtime shorter than a sample step. Define inclusion, exclusion, overlap, touching intervals and epoch boundaries.
 2. Union each list on the scenario TAI nanosecond clock and intersect availability at both ends. Insert exact cuts into the probe grid. Filter each resulting window by its estimated duration. Preserve cause indices, time evidence and the search budget.
 3. Check against an independent discrete set, real passes, reports and saved replay. Verify integer relations in Lean, MCP, native, WASM and authorized projects. Do not infer light time or numerical parity.
+
+### P2fd · FF12 / F5 · Interval files and mission clocks
+
+1. Check the STK 13.1 public format using synthetic leap seconds, different epochs and short outages. Separate file limits from solver limits.
+2. Centralize exchange in formats and use the shared clock and access filters. Bound the text and count optional fields. Reject the document if converting through mission minutes changes a TAI tick.
+3. Audit integer rebasing in Lean. Check instants in Rust, MCP, the desktop editor and web exports. Keep live STK interoperability open.

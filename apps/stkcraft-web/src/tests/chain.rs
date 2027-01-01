@@ -319,4 +319,20 @@ fn access_time_web_track_checks_cut_evidence_and_displays_both_filters() {
     let mut wrong = data.clone();
     wrong["tracks"][0]["stateContext"]["access"]["temporal"]["cuts"] = json!(1);
     assert!(Timeline::parse(&wrong, &data["view"], &scene, &snapshot, None).is_none());
+    assert!(page.detail().contains("data-cmd=\"intervals\""));
+    let original = page.download_name().unwrap();
+    let (filename, text) = page.interval_download().unwrap();
+    assert!(filename.ends_with(".int"));
+    let reimport = |e: &mut Engine, s: &str| e.execute("access.intervals.import", &json!({"text":s,"action":"include","endpoint":"from"})).unwrap();
+    assert_eq!(reimport(&mut e, &text)["constraint"]["windowsMinutes"], json!([[0., 0.25], [0.251, 30.]]));
+    let filter = |ns| stkcraft_compute_api::timeline::durations::DurationFilter::new(Some(ns), None).unwrap();
+    assert!(page.model.as_mut().unwrap().project_duration(Some(filter(16_000_000_000)), None, None));
+    let filtered = page.interval_download().unwrap().1;
+    assert_eq!(reimport(&mut e, &filtered)["constraint"]["windowsMinutes"], json!([[0.251, 30.]]));
+    assert_eq!(page.download_name().unwrap(), original);
+    assert!(page.model.as_mut().unwrap().project_duration(Some(filter(2_000_000_000_000)), None, None));
+    assert!(page.interval_download().is_none());
+    assert!(page.model.as_mut().unwrap().project_duration(None, None, None));
+    page.snapshot.as_mut().unwrap().revision += 1;
+    assert!(page.interval_download().is_none());
 }

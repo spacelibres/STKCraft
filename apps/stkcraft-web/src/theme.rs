@@ -186,6 +186,11 @@ article{background:var(--card);border:1px solid var(--rule);padding:0 20px 14px}
 .subhead{min-height:62px;gap:6px}
 .subhead h2{font-size:17px;margin:0 auto 0 0}
 .subhead small{margin-right:8px;white-space:nowrap}
+.windows .subhead{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:0 6px;padding-block:6px}
+.windows .subhead h2,.windows .subhead small{grid-column:1;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.windows .subhead h2{grid-row:1}
+.windows .subhead small{grid-row:2}
+.windows .subhead button{grid-row:1/3}
 table{border-collapse:collapse;width:100%;text-align:right}
 td,th{padding:7px 12px;border-top:1px solid var(--rule)}
 th{background:var(--surface);font-size:12px;font-weight:normal;color:var(--muted)}
@@ -266,11 +271,6 @@ summary{color:var(--primary);margin-bottom:8px}
  .mask em{max-width:35px;font-size:11px}
  .result .track{padding-inline:2px 6px!important}
  .board.compact .row:not(.result){min-height:42px}
- .windows .subhead{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 6px;padding-block:6px}
- .windows .subhead small{grid-column:1;grid-row:2}
- .windows .subhead button{grid-row:1/3}
- .windows .subhead button:last-child{grid-column:3}
- .windows .subhead h2{max-width:100%}
  .preview .head{gap:5px}.preview .head small{display:none}.preview .head span{font-size:11px}
  .row:not(.result){min-height:52px}
  .totals{padding:10px 0 10px 10px;gap:6px 14px;font-size:12px}.caption{margin-left:auto}
