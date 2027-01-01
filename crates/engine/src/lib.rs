@@ -1414,6 +1414,22 @@ impl Engine {
                     params: Some(params::spec::<params::AccessSettings>()),
                 },
                 CommandSpec {
+                    id: "access.intervals.import",
+                    label: "Read Interval List",
+                    menu: "Access",
+                    effect: Effect::ReadOnly,
+                    run: cmd_interval_import,
+                    params: Some(params::spec::<params::IntervalImport>()),
+                },
+                CommandSpec {
+                    id: "access.intervals.export",
+                    label: "Encode Interval List",
+                    menu: "Access",
+                    effect: Effect::ReadOnly,
+                    run: cmd_interval_export,
+                    params: Some(params::spec::<params::IntervalExport>()),
+                },
+                CommandSpec {
                     id: "access.compute",
                     label: "Compute Access",
                     menu: "Access",

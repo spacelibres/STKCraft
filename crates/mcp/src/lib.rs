@@ -69,6 +69,14 @@ const MCP_TOOLS: &[(&str, &str)] = &[
     ),
     ("access.settings", "Change session access sampling step and event tolerance (TAI seconds). Recompute affected views."),
     (
+        "access.intervals.import",
+        "Read inline .int text locally. Check origin, scenarioEpochTai, sourceSha256 and rowsWithData. Use constraint in access.compute or timeline filters on that same epoch. No paths or scenario edits.",
+    ),
+    (
+        "access.intervals.export",
+        "Encode 1 to 128 signed TAI minute pairs as .int text with explicit UTCG or epoch seconds. No file writes or access verification.",
+    ),
+    (
         "access.compute",
         "Compute access windows. Inspect stateContext.access.geometry, timing and search.completeness. Check search.evaluations against the grid, subdivisions and refinements. Compare lineOfSightTests with noncoincident probes times repeated los constraints. Verify ordered geometry.formulas and inputsSha256 against the built-in registry. Event tai.radiusNs is conditional on a crossing in the bracket and null at clips. Signed rangeRate bounds use km/s, positive when receding. For intervals use endpoint from or to, action include or exclude and half-open windowsMinutes pairs in TAI from epoch. Apply duration minSeconds or maxSeconds to each split window. Check access.temporal. For azimuth or sunGroundElevation specify endpoint from or to and minDeg and/or maxDeg. Azimuth can cross north. Solar elevation requires a ground mount. Inspect geometry.angles. Lighting needs endpoint from or to and a phase condition. Use verified de440s unless analyticPreview is explicitly requested. Inspect geometry.lighting and lightingTests.",
     ),
@@ -653,6 +661,31 @@ mod tests {
         assert_eq!(evidence["constraints"], valid["params"]["arguments"]["constraints"]);
         assert_eq!(evidence["geometry"]["orbitalAzimuthTests"], evidence["search"]["evaluations"]);
         assert_eq!(replies[2]["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn interval_exchange_is_local_and_read_only() {
+        use serde_json::json;
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let init = json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":MCP_CURRENT}});
+        let request = |name: &str, args: Value| json!({"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"name":name,"arguments":args}});
+        let import = request(
+            "access.intervals.import",
+            json!({"text":"stk.v.11.0\nBEGIN IntervalList\nBEGIN Intervals\n-15 30 opaque-target\nEND Intervals\nEND IntervalList","action":"include","endpoint":"from"}),
+        );
+        let mut export = request("access.intervals.export", json!({"format":"epochSeconds","windowsMinutes":[[-0.25,0.5]]}));
+        export["id"] = json!(3);
+        let mut path = import.clone();
+        path["id"] = json!(4);
+        path["params"]["arguments"]["path"] = json!("untouched.int");
+        let mut out = Vec::new();
+        assert_eq!(serve(&mut engine, Access::ReadOnly, format!("{init}\n{import}\n{export}\n{path}\n").as_bytes(), &mut out).unwrap(), 4);
+        let replies: Vec<Value> = serde_json::Deserializer::from_slice(&out).into_iter().collect::<Result<_, _>>().unwrap();
+        assert_eq!(replies[1]["result"]["structuredContent"]["constraint"]["windowsMinutes"], json!([[-0.25, 0.5]]));
+        assert!(replies[2]["result"]["structuredContent"]["text"].as_str().unwrap().contains("ScenarioEpoch"));
+        assert_eq!(replies[3]["error"]["code"], -32602);
+        assert!(!String::from_utf8(out).unwrap().contains("opaque-target"));
     }
 
     #[test]

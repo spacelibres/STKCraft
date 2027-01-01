@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
+stkcraft-formats.workspace = true
 stkcraft-time.workspace = true
 stkcraft-render.workspace = true
 stkcraft-report.workspace = true

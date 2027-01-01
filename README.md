@@ -43,6 +43,15 @@
 
 [![端点日程和持续时间筛选结果叠加在三维视图上](docs/screenshots/web-access-time.png)](docs/screenshots/web-access-time.png)
 
+<details>
+<summary>在窗口面板导出当前图层的 STK 时段文件</summary>
+
+点击表格上方的下载图标，得到蓝色图层的 5 段 UTCG 时段。桌面访问面板可把同一个 `.int` 文件读为包含或排除条件。见[文件时间基准](docs/access-time.md#stk-时段文件)。
+
+[![当前图层的时段下载、窗口边界与三维时钟](docs/screenshots/web-intervals.png)](docs/screenshots/web-intervals.png)
+
+</details>
+
 | 地面轨迹 | 土星系统 |
 | :--- | :--- |
 | [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |

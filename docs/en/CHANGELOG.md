@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.156] - 2027-01-01
+
+### Changes
+
+- P2fd · 2027-01-01 · FF12 / F5 · Read and write STK interval lists. Access accepts seconds from a file or scenario epoch and quoted UTCG pairs.
+
+### Migration
+
+- P2fd · Projects still store TAI minutes from the scenario epoch. Check nanosecond round trips on import. The original document and optional data strings stay outside the project.
+
+### Validation
+
+- P2fd · Synthetic tests cover the 2016 leap second, adjacent nanoseconds, a 60 ms outage, different epochs and malformed files. Reopen both encodings to compare instants.
+
+### Limitations
+
+- P2fd · Exchange covers times only. Pointing and display attributes are ignored. Access commands accept 1–128 pairs. Live STK interoperability remains unverified.
+
 ## [0.1.155] - 2026-12-31
 
 ### Changes

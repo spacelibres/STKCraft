@@ -422,6 +422,25 @@ impl View {
         name
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn interval_download(&self) -> Option<(String, String)> {
+        let result = (|| {
+            // Reject an old solution after a session, scenario or view change.
+            self.download_name()?;
+            let model = self.model.as_ref()?;
+            let text = model.selected_intervals()?;
+            let name = format!("intervals-{:x}.int", Sha256::digest(text.as_bytes()));
+            Some((name, text))
+        })();
+        function_result("web::View::interval_download", || {
+            json!({
+                "input":{"model":self.model.is_some(),"source":"timeline","unit":"UTCG"},
+                "output":{"bytes":result.as_ref().map(|(_,s)|s.len())},"error":result.is_none()
+            })
+        });
+        result
+    }
+
     pub fn clear(&mut self) {
         self.route = None;
         self.light = None;
@@ -668,6 +687,7 @@ impl View {
         let mut out = String::from("<section class=\"wrap detail\">");
         if let (Some((windows, original, total)), Some((name, hint))) = (m.series(m.selected), lanes::heading(m)) {
             let n = windows.len();
+            let int_disabled = if (1..=stkcraft_formats::stk_int::MAX_ROWS).contains(&n) { "" } else { "disabled" };
             let count = if !self.duration.applied.fields.is_empty() { format!("{n}/{original}") } else { n.to_string() };
             let page = self.page.min(n.saturating_sub(1) / 6);
             let back = if page > 0 { "" } else { "disabled" };
@@ -704,7 +724,7 @@ impl View {
             }).unwrap_or_default();
             out.push_str(&format!(
                 r#"<article class="windows"><div class="subhead"><h2 title="{hint}">{name}</h2><small title="{tip}" aria-label="{tip}">{count} 段 · {seconds:.3} s</small>
-            <button data-cmd="back" {back} title="上一页" aria-label="上一页">{prev}</button><button data-cmd="forward" {forward} title="下一页" aria-label="下一页">{next}</button></div>
+            <button data-cmd="intervals" {int_disabled} title="下载当前图层筛选后的全部 {n} 段 · UTCG .int" aria-label="下载当前图层时段文件">{download}</button><button data-cmd="back" {back} title="上一页" aria-label="上一页">{prev}</button><button data-cmd="forward" {forward} title="下一页" aria-label="下一页">{next}</button></div>
             {summary}<table><thead><tr><th>窗口</th><th>开始 / min</th><th>结束 / min</th><th>时长 / s</th></tr></thead><tbody>"#
             ));
             if n == 0 {

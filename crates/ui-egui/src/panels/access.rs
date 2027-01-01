@@ -4,6 +4,9 @@ use crate::*;
 
 use stkcraft_scenario::timeline::TrackFilters;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod interval_file;
+
 impl AccessRun {
     pub(crate) fn from_result(
         from: String,
@@ -396,6 +399,9 @@ impl StkApp {
         };
         let site_from = ground(self.access_from.as_deref());
         let site_to = ground(self.access_to.as_deref());
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut import_row = None;
+        let mut copy_intervals = None;
         ui.collapsing(lang.t("Time constraints"), |ui| {
             use stkcraft_scenario::timeline::{
                 MAX_FILTERS, MAX_LIST,
@@ -426,9 +432,16 @@ impl StkApp {
                     for (i, filter) in rows.iter_mut().enumerate() {
                         ui.push_id(i, |ui| match filter {
                             Intervals { endpoint, action, windows_minutes } if *endpoint == side => {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(lang.t(if *action == Include { "Include" } else { "Exclude" }));
                                     ui.weak("TAI min");
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if tool(ui, Icon::Import, lang.t("Replace list from .int"), true, false).clicked() {
+                                        import_row = Some(i);
+                                    }
+                                    if tool(ui, Icon::Copy, lang.t("Copy list as UTCG .int"), true, false).clicked() {
+                                        copy_intervals = Some(json!(windows_minutes));
+                                    }
                                     if tool(ui, Icon::Add, lang.t("Add"), windows_minutes.len() < MAX_LIST, false).clicked() {
                                         windows_minutes.push([start, end]);
                                     }
@@ -564,7 +577,20 @@ impl StkApp {
         let mut seek = None;
         if let Some(run) = self.access_run.as_ref().filter(|_| current) {
             let windows = &run.overlay.windows;
-            ui.label(format!("{}  {}", self.language.t("Duration"), crate::timeline::duration_label(run.duration_minutes)));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{}  {}", self.language.t("Duration"), crate::timeline::duration_label(run.duration_minutes)));
+                if tool(
+                    ui,
+                    Icon::Copy,
+                    lang.t("Copy list as UTCG .int"),
+                    (1..=stkcraft_scenario::timeline::MAX_LIST).contains(&windows.len()) && run.evidence.is_some(),
+                    false,
+                )
+                .clicked()
+                {
+                    copy_intervals = Some(json!(windows));
+                }
+            });
             const PAGE: usize = 12;
             let pages = windows.len().div_ceil(PAGE);
             if pages > 1 {
@@ -595,6 +621,18 @@ impl StkApp {
             }
         }
         let count = names.len();
+        let copied = copy_intervals.is_some();
+        if let Some(windows) = copy_intervals {
+            match engine.execute("access.intervals.export", &json!({"format":"utcg","windowsMinutes":windows})) {
+                Ok(v) => {
+                    if let Some(text) = v.get("text").and_then(serde_json::Value::as_str) {
+                        ui.ctx().copy_text(text.to_owned());
+                        self.status = lang.t("Copied UTCG .int").into();
+                    }
+                }
+                Err(err) => self.status = err.to_string(),
+            }
+        }
         let sampling_result = apply
             .map(|values| engine.execute("access.settings", &json!({"stepSeconds":values.step_seconds,"toleranceSeconds":values.tolerance_seconds})));
         if let Some(Err(error)) = &sampling_result {
@@ -605,7 +643,15 @@ impl StkApp {
         if let Some(Err(error)) = &seek_result {
             self.status = error.to_string();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let import = import_row.and_then(|i| engine.scene_revision().map(|r| (i, r)));
         drop(engine);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((row, revision)) = import
+            && let Some(path) = rfd::FileDialog::new().add_filter("STK .int", &["int"]).pick_file()
+        {
+            self.status = self.import_interval_file(row, &revision, &path).unwrap_or_else(|err| err);
+        }
         if report || seek_minutes.is_some() {
             self.timeline.begin_run();
         }
@@ -624,7 +670,7 @@ impl StkApp {
             json!({
                 "input":{"objects":count,"valid_pair":valid_pair,"valid_rate":valid_rate,"valid_sites":valid_sites,"valid_angles":valid_angles,"valid_time":valid_time,"time_filters":self.access_temporal.len(),"min_rate_km_s":self.rate_min_on.then_some(self.rate_min_km_s),"max_rate_km_s":self.rate_max_on.then_some(self.rate_max_km_s),"current":current,"time_scale":"TAI",
                     "step_s":apply.map(|s|s.step_seconds),"tolerance_s":apply.map(|s|s.tolerance_seconds)},
-                "output":{"page":self.access_page,"compute":compute,"report":report,"timeline":timeline,"seek_minutes":seek_minutes,
+                "output":{"page":self.access_page,"compute":compute,"report":report,"timeline":timeline,"copy_int_requested":copied,"seek_minutes":seek_minutes,
                     "seek_applied":seek_result.as_ref().map(Result::is_ok),
                     "sampling_applied":sampling_result.as_ref().map(Result::is_ok)}
             })

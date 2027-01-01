@@ -168,6 +168,11 @@
 	Azimuth	Azimut
 	Angle limits	Limites angulaires
 	Time constraints	Contraintes temporelles
+	Replace list from .int	Remplacer la liste depuis un fichier .int
+	Copy list as UTCG .int	Copier la liste au format .int UTCG
+	Copied UTCG .int	Fichier .int UTCG copié
+	Cannot read .int file	Lecture du fichier .int impossible
+	Ignored data strings	Champs ignorés
 	Include	Inclure
 	Exclude	Exclure
 	Remove	Supprimer

@@ -68,6 +68,27 @@
       "requiredParams": []
     },
     {
+      "id": "access.intervals.import",
+      "label": "Read Interval List",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "text",
+        "endpoint",
+        "action"
+      ]
+    },
+    {
+      "id": "access.intervals.export",
+      "label": "Encode Interval List",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "windowsMinutes",
+        "format"
+      ]
+    },
+    {
       "id": "access.compute",
       "label": "Compute Access",
       "readOnly": true,
@@ -194,5 +215,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "8b4e15894f98"
+  "contentHash": "8187d256d520"
 }

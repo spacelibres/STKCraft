@@ -485,6 +485,40 @@ enum AccessSearchMode {
     Fixed,
 }
 
+/// Read an inline ASCII interval file into one access constraint. No filesystem access.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct IntervalImport {
+    /// Complete STK .int text with UTCG or decimal epoch seconds. Maximum 128 intervals.
+    #[schemars(with = "String", length(min = 1, max = 65536))]
+    text: IgnoredAny,
+    /// Apply at the source (from) or destination (to).
+    #[schemars(with = "stkcraft_scenario::timeline::TemporalEndpoint")]
+    endpoint: IgnoredAny,
+    /// Include or exclude the union of the supplied intervals.
+    #[schemars(with = "stkcraft_scenario::timeline::WindowAction")]
+    action: IgnoredAny,
+}
+
+#[derive(JsonSchema)]
+#[schemars(rename_all = "camelCase")]
+enum IntervalEncoding {
+    Utcg,
+    EpochSeconds,
+}
+
+/// Encode user-selected signed TAI minute pairs, without writing a file or asserting access.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct IntervalExport {
+    /// Start and stop pairs in signed TAI minutes from the current scenario epoch.
+    #[schemars(with = "Vec<[f64;2]>", length(min = 1, max = 128))]
+    windows_minutes: IgnoredAny,
+    /// Use quoted Gregorian UTC (utcg) or seconds past an explicit UTC epoch (epochSeconds).
+    #[schemars(with = "IntervalEncoding")]
+    format: IgnoredAny,
+}
+
 /// Compute access windows between two objects. Inspect stateContext.access.geometry and timing for evaluated formulas. Event radii in TAI ns apply only to detected crossings within their brackets. Search completeness is unverified.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

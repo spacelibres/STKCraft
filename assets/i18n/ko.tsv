@@ -168,6 +168,11 @@
 	Azimuth	방위각
 	Angle limits	각도 범위
 	Time constraints	시간 제약
+	Replace list from .int	.int 파일로 목록 교체
+	Copy list as UTCG .int	UTCG .int 형식으로 목록 복사
+	Copied UTCG .int	UTCG .int 복사 완료
+	Cannot read .int file	.int 파일을 읽을 수 없음
+	Ignored data strings	무시한 데이터 필드
 	Include	포함
 	Exclude	제외
 	Remove	삭제

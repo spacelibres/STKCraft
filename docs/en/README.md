@@ -43,6 +43,15 @@
 
 [![Endpoint schedules and duration filters on the 3D timeline](../screenshots/web-access-time.png)](../screenshots/web-access-time.png)
 
+<details>
+<summary>Export a selected timeline lane as an STK interval list</summary>
+
+The download icon above the table exports all five blue windows in UTCG. Import the same `.int` file in the desktop Access panel as an inclusion or exclusion list. See [interval clocks](access-time.md#stk-interval-files).
+
+[![Selected interval download, event bounds and the 3D clock](../screenshots/web-intervals.png)](../screenshots/web-intervals.png)
+
+</details>
+
 | Ground tracks | Saturn system |
 | :--- | :--- |
 | [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |

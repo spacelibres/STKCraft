@@ -1055,6 +1055,13 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         call(20, "constellation.set", json!({"name":"Pair","memberIds":[]})),
         call(21, "object.create.chain", json!({})),
         call(22, "chain.set", json!({})),
+        call(
+            23,
+            "access.intervals.import",
+            json!({"text":"stk.v.13.1\nBEGIN IntervalList\nBEGIN Intervals\n0 0.06\nEND Intervals\nEND IntervalList","action":"exclude","endpoint":"to"}),
+        ),
+        call(24, "access.intervals.export", json!({"windowsMinutes":[[0.,0.001]],"format":"utcg"})),
+        call(25, "access.intervals.export", json!({"path":sentinel,"windowsMinutes":[[0.,0.001]],"format":"utcg"})),
     ];
     let input = requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let out = cli_mcp_args(&["--project", path.to_str().unwrap(), "--read-only"], &input);
@@ -1063,7 +1070,10 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
     assert_eq!(r.len(), requests.len());
     assert_eq!(r[1]["result"]["protocolVersion"], "2025-06-18");
     let tools = r[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 24);
+    assert_eq!(tools.len(), 26);
+    for name in ["access.intervals.import", "access.intervals.export"] {
+        assert!(tools.iter().any(|t| t["name"] == name));
+    }
     assert!(tools.iter().any(|t| t["name"] == "chain.access"));
     assert!(!tools.iter().any(|t| matches!(t["name"].as_str(), Some("object.create.chain" | "chain.set"))));
     assert!(tools.iter().any(|t| t["name"] == "constellation.access"));
@@ -1084,14 +1094,14 @@ fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
     }
-    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] {
+    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25] {
         assert_eq!(r[i]["error"]["code"], -32602, "{}", r[i]);
         assert!(r[i].get("result").is_none());
     }
     for i in [4, 8, 10] {
         assert_eq!(r[i]["error"]["data"]["class"], "invalid_params");
     }
-    for i in [5, 6, 7] {
+    for i in [5, 6, 7, 23, 24] {
         let result = tool_text(&r[i]);
         assert_eq!(r[i]["result"]["structuredContent"], result);
         assert_eq!(result, engine.execute(requests[i]["params"]["name"].as_str().unwrap(), &requests[i]["params"]["arguments"]).unwrap());
@@ -2787,9 +2797,11 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let responses = mcp_responses(&output);
     assert_eq!(responses.len(), 3, "{responses:?}");
     let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
-    assert_eq!(tools.len(), 39);
+    assert_eq!(tools.len(), 41);
     let engine = stkcraft_engine::Engine::new();
     for (name, read) in [
+        ("access.intervals.import", true),
+        ("access.intervals.export", true),
         ("chain.access", true),
         ("object.create.chain", false),
         ("chain.set", false),

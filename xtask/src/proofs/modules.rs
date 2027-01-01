@@ -1,5 +1,6 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 20] = [
+pub(super) const AUDITS: [(&str, &str); 21] = [
+    (stkcraft_formats::stk_int::REBASE_LEMMA, INTERVAL_FILE_EPOCH),
     (stkcraft_modules::access::temporal::TEMPORAL_LEMMA, TEMPORAL),
     (stkcraft_modules::access::ANGLE_ACCESS_LEMMA, ANGLE_ACCESS),
     (stkcraft_modules::propagation::lunisolar::LIGHTING_LEMMA, EARTH_LIGHTING),
@@ -21,6 +22,19 @@ pub(super) const AUDITS: [(&str, &str); 20] = [
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
     (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+// File and scenario origins are absolute TAI nanoseconds. UTC decoding
+// and the binary64 round-trip guard remain separate Rust obligations.
+const INTERVAL_FILE_EPOCH: &str = r"
+namespace Stkcraft
+theorem interval_file_epoch (file project a b t : ℤ) :
+    project + (file + a - project) = file + a ∧
+    (file + b - project) - (file + a - project) = b - a ∧
+    ((file + a ≤ t ∧ t < file + b) ↔
+      file + a - project ≤ t - project ∧ t - project < file + b - project) := by
+  omega
+end Stkcraft
+";
 
 // Membership after intersection and exclusion, and inclusive duration
 // thresholds on signed TAI ticks. The geometry search is outside this scope.
